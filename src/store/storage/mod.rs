@@ -140,6 +140,19 @@ impl StorageError {
             | Self::Database(_) => ProtocolErrorCode::Internal,
         }
     }
+
+    pub(crate) const fn category(&self) -> &'static str {
+        match self {
+            Self::Database(_) => "storage.database",
+            Self::Serialization(_) => "storage.serialization",
+            Self::Crypto(_) => "storage.crypto",
+            Self::InvalidTimestamp(_) => "storage.timestamp",
+            Self::InvalidStoredState(_) => "storage.state",
+            Self::Recording(_) => "storage.recording",
+            Self::Rollout(_) => "storage.rollout",
+            _ => "storage.other",
+        }
+    }
 }
 
 impl fmt::Display for StorageError {

@@ -16,6 +16,7 @@ pub(crate) fn http_status_for(code: ProtocolErrorCode) -> StatusCode {
         ProtocolErrorCode::ProviderNotUsable => StatusCode::UNPROCESSABLE_ENTITY,
         ProtocolErrorCode::ProviderRouteUnavailable => StatusCode::SERVICE_UNAVAILABLE,
         ProtocolErrorCode::ProviderUpstreamUnavailable => StatusCode::BAD_GATEWAY,
+        ProtocolErrorCode::ServiceUnavailable => StatusCode::SERVICE_UNAVAILABLE,
         ProtocolErrorCode::ProviderModelRetired
         | ProtocolErrorCode::ProviderTypeUnsupported
         | ProtocolErrorCode::EndpointModelDuplicate

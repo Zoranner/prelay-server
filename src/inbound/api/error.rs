@@ -17,7 +17,7 @@ use crate::inbound::error_status::http_status_for;
 ///
 /// 管理面与 `/v1` 协议面共用 [`AppError`] 作为内部错误，但对外只输出稳定错误码：
 /// `{"error": {"code": ..., "message": ...}}`。`message` 只承担诊断用途，
-/// 面向用户的文案由客户端按 `code` 决定。
+/// 管理面自写文本统一为 ASCII 英文；面向用户的文案由客户端按 `code` 决定。
 ///
 /// 管理面自己产生的错误必须用 [`ApiError`] 的构造函数显式给出 `code`；
 /// 只有存储层、共享工具函数返回的 [`AppError`] 才经 `From` 适配，
@@ -100,13 +100,22 @@ impl From<AppError> for ApiError {
                 code: ProtocolErrorCode::Internal,
                 ..
             } => Self::internal_response("protocol_internal"),
-            AppError::Protocol { code, message } => Self::new(code, message),
-            AppError::NotFound(message) => Self::not_found(message),
-            AppError::Unauthorized => Self::invalid_credential(),
-            AppError::BadRequest(message) => Self::validation_failed(message),
-            AppError::PayloadTooLarge(message) => {
-                Self::validation_failed(message).with_status(Some(StatusCode::PAYLOAD_TOO_LARGE))
+            AppError::Protocol { code, message } => {
+                Self::new(code, normalize_management_message(code, message))
             }
+            AppError::NotFound(message) => Self::not_found(normalize_management_message(
+                ProtocolErrorCode::NotFound,
+                message,
+            )),
+            AppError::Unauthorized => Self::invalid_credential(),
+            AppError::BadRequest(message) => Self::validation_failed(normalize_management_message(
+                ProtocolErrorCode::ValidationFailed,
+                message,
+            )),
+            AppError::PayloadTooLarge(message) => Self::validation_failed(
+                normalize_management_message(ProtocolErrorCode::ValidationFailed, message),
+            )
+            .with_status(Some(StatusCode::PAYLOAD_TOO_LARGE)),
             AppError::OpenAi { status, code, .. } => {
                 // 管理面不承载推理协议的错误；走到这里说明调用链放错了层。
                 tracing::error!(
@@ -123,15 +132,18 @@ impl From<AppError> for ApiError {
                 Self::new(ProtocolErrorCode::ProviderUpstreamUnavailable, message)
                     .with_status(status)
             }
-            AppError::UpstreamInvalidResponse { message } => {
-                Self::new(ProtocolErrorCode::ProviderUpstreamUnavailable, message)
-                    .with_status(Some(StatusCode::BAD_GATEWAY))
-            }
-            AppError::RecordingUnavailable(_) => Self::new(
-                ProtocolErrorCode::Internal,
-                "Recording service unavailable".to_string(),
+            AppError::UpstreamInvalidResponse { message } => Self::new(
+                ProtocolErrorCode::ProviderUpstreamUnavailable,
+                normalize_management_message(
+                    ProtocolErrorCode::ProviderUpstreamUnavailable,
+                    message,
+                ),
             )
-            .with_status(Some(StatusCode::SERVICE_UNAVAILABLE)),
+            .with_status(Some(StatusCode::BAD_GATEWAY)),
+            AppError::RecordingUnavailable(_) => Self::new(
+                ProtocolErrorCode::ServiceUnavailable,
+                "Recording service unavailable".to_string(),
+            ),
             AppError::Internal(error) => Self::internal(error),
         }
     }
@@ -192,7 +204,9 @@ where
 }
 
 fn error_category(error: &anyhow::Error) -> &'static str {
-    if error.downcast_ref::<sea_orm::DbErr>().is_some() {
+    if let Some(error) = error.downcast_ref::<crate::store::storage::StorageError>() {
+        error.category()
+    } else if error.downcast_ref::<sea_orm::DbErr>().is_some() {
         "database"
     } else if error.downcast_ref::<serde_json::Error>().is_some() {
         "serialization"
@@ -202,6 +216,23 @@ fn error_category(error: &anyhow::Error) -> &'static str {
         "io"
     } else {
         "unknown"
+    }
+}
+
+/// 管理面自写诊断统一为 ASCII 英文；上游透传的原文不经过这里。
+fn normalize_management_message(code: ProtocolErrorCode, message: String) -> String {
+    if message.is_ascii() {
+        return message;
+    }
+
+    tracing::debug!(
+        error_code = code.as_str(),
+        "management error diagnostic contained non-ASCII text"
+    );
+    if code == ProtocolErrorCode::ValidationFailed {
+        "request validation failed".to_string()
+    } else {
+        code.as_str().replace('_', " ")
     }
 }
 
@@ -279,6 +310,63 @@ mod tests {
         assert_eq!(payload["error"]["message"], "Internal server error");
         assert!(!payload.to_string().contains("provider-secret"));
         assert!(!payload.to_string().contains("secret-value"));
+    }
+
+    #[tokio::test]
+    async fn recording_unavailable_on_management_surface_uses_service_unavailable() {
+        let (status, payload) = error_payload(AppError::RecordingUnavailable(
+            "journal fsync timed out; payload=secret".to_string(),
+        ))
+        .await;
+
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(payload["error"]["code"], "service_unavailable");
+        assert_eq!(payload["error"]["message"], "Recording service unavailable");
+        assert!(!payload.to_string().contains("secret"));
+    }
+
+    #[tokio::test]
+    async fn non_ascii_validation_diagnostics_are_normalized() {
+        let (status, payload) = error_payload(AppError::Protocol {
+            code: ProtocolErrorCode::ValidationFailed,
+            message: "模型不存在".to_string(),
+        })
+        .await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(payload["error"]["code"], "validation_failed");
+        assert_eq!(payload["error"]["message"], "request validation failed");
+
+        let (status, payload) = error_payload(AppError::BadRequest("模型不存在".to_string())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(payload["error"]["code"], "validation_failed");
+        assert_eq!(payload["error"]["message"], "request validation failed");
+
+        let (status, payload) = error_payload(AppError::UpstreamInvalidResponse {
+            message: "上游响应格式无效".to_string(),
+        })
+        .await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert_eq!(payload["error"]["code"], "provider_upstream_unavailable");
+        assert_eq!(payload["error"]["message"], "provider upstream unavailable");
+    }
+
+    #[test]
+    fn storage_errors_keep_their_category() {
+        let error = anyhow::Error::new(crate::store::storage::StorageError::Serialization(
+            serde_json::from_str::<i32>("not json").expect_err("invalid json"),
+        ));
+
+        assert_eq!(error_category(&error), "storage.serialization");
+    }
+
+    #[test]
+    fn storage_internal_errors_keep_their_error_chain() {
+        let error = AppError::from(crate::store::storage::StorageError::Serialization(
+            serde_json::from_str::<i32>("not json").expect_err("invalid json"),
+        ));
+
+        assert!(matches!(error, AppError::Internal(_)));
     }
 
     #[tokio::test]

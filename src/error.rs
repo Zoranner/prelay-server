@@ -358,6 +358,14 @@ mod tests {
                 StatusCode::NOT_FOUND,
                 "not_found",
             ),
+            (
+                AppError::Protocol {
+                    code: ProtocolErrorCode::ServiceUnavailable,
+                    message: "recording service is unavailable".to_string(),
+                },
+                StatusCode::SERVICE_UNAVAILABLE,
+                "service_unavailable",
+            ),
         ] {
             let response = error.into_response();
             assert_eq!(response.status(), expected_status);
