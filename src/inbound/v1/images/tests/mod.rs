@@ -81,6 +81,7 @@ async fn test_state_with_connection() -> (AppState, DatabaseConnection) {
         session_routes: Default::default(),
         quota: crate::service::quota::QuotaService::new(reqwest::Client::new(), provider_catalog),
         recording: None,
+        client_domain_policy: Default::default(),
     };
     (state, connection)
 }

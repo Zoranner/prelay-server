@@ -15,6 +15,7 @@ pub async fn register(
         account_sid: account_sid.to_string(),
         credential: credential.clone(),
         display_name: None,
+        computer_domain: None,
     };
     let (status, mut response): (StatusCode, serde_json::Value) = request_json(
         app,

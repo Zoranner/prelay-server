@@ -22,6 +22,8 @@ pub struct AppState {
     pub session_routes: service::session_routes::SessionRouteRegistry,
     pub quota: service::quota::QuotaService,
     pub recording: Option<service::recording::RecordingRuntime>,
+    /// 管理 API 的连接准入策略：只约束客户端注册，不影响 `/v1`。
+    pub client_domain_policy: service::client_domain::ClientDomainPolicy,
 }
 
 impl AppState {

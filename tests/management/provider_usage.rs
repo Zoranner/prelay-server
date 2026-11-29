@@ -60,6 +60,7 @@ async fn register_named(
                 account_sid: account_sid.to_string(),
                 credential: credential.clone(),
                 display_name: Some(display_name.to_string()),
+                computer_domain: None,
             })
             .expect("serialize identity request"),
         ),

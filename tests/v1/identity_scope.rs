@@ -317,6 +317,7 @@ async fn protocol_request_writes_identity_scoped_log_and_response_session() {
             account_sid: "S-1-5-21-200".to_string(),
             credential: credential_b.clone(),
             display_name: None,
+            computer_domain: None,
         })
         .expect("serialize identity B"),
     )

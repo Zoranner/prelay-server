@@ -12,6 +12,7 @@ pub(crate) fn http_status_for(code: ProtocolErrorCode) -> StatusCode {
         }
         ProtocolErrorCode::InvalidProviderSharing => StatusCode::BAD_REQUEST,
         ProtocolErrorCode::ProviderSharingNotAllowed => StatusCode::FORBIDDEN,
+        ProtocolErrorCode::ComputerDomainNotAllowed => StatusCode::FORBIDDEN,
         ProtocolErrorCode::ProviderNotVisible => StatusCode::NOT_FOUND,
         ProtocolErrorCode::ProviderNotUsable => StatusCode::UNPROCESSABLE_ENTITY,
         ProtocolErrorCode::ProviderRouteUnavailable => StatusCode::SERVICE_UNAVAILABLE,

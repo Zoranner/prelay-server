@@ -103,6 +103,7 @@ async fn register(app: &axum::Router, credential: &str) {
         account_sid: "S-1-5-21-100".to_string(),
         credential: credential.to_string(),
         display_name: None,
+        computer_domain: None,
     };
     let response = app
         .clone()

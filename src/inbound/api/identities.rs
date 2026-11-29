@@ -4,8 +4,8 @@ use axum::{
     Json,
 };
 use prelay_protocol::{
-    CreateIdentityRequest, CreateIdentityResponse, IdentityDirectoryEntry, RotateCredentialRequest,
-    RotateCredentialResponse,
+    CreateIdentityRequest, CreateIdentityResponse, IdentityDirectoryEntry, ProtocolErrorCode,
+    RotateCredentialRequest, RotateCredentialResponse,
 };
 use serde::Serialize;
 
@@ -38,6 +38,18 @@ pub async fn create_identity(
     headers: HeaderMap,
     ApiJson(request): ApiJson<CreateIdentityRequest>,
 ) -> Result<(StatusCode, Json<CreateIdentityResponse>), ApiError> {
+    let computer_domain = request.computer_domain.as_deref();
+    if !state.client_domain_policy.allows(computer_domain) {
+        tracing::warn!(
+            computer_domain = computer_domain.unwrap_or(""),
+            "client computer domain is not permitted"
+        );
+        return Err(ApiError::new(
+            ProtocolErrorCode::ComputerDomainNotAllowed,
+            "client computer domain is not permitted",
+        ));
+    }
+
     let header_display_name = extract_display_name(&headers);
     let response = state
         .storage

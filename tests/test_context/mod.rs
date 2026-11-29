@@ -43,6 +43,7 @@ pub async fn test_context_with_catalog(provider_catalog: ProviderCatalog) -> Tes
             provider_catalog,
         ),
         recording: None,
+        client_domain_policy: Default::default(),
     })
     .await
     .expect("build application router");

@@ -133,6 +133,7 @@ pub async fn serve() -> anyhow::Result<()> {
         session_routes: Default::default(),
         quota,
         recording: Some(recording),
+        client_domain_policy: crate::service::client_domain::ClientDomainPolicy::from_environment(),
     };
     let app = router(state).await?;
 
