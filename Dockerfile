@@ -17,7 +17,7 @@ COPY src src
 RUN cargo build --release --locked --bin prelay-server
 
 FROM debian:bookworm-slim AS runtime
-RUN apt-get update && apt-get install -y ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 RUN useradd --system --no-create-home --uid 1000 relay
 WORKDIR /app

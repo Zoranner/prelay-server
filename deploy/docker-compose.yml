@@ -7,6 +7,13 @@ services:
       - .env
     ports:
       - 18080:18080
+    healthcheck:
+      # 服务默认监听 0.0.0.0:18080；修改 LISTEN_ADDRESS 端口时同步这里
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:18080/health || exit 1"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
     volumes:
       - ./app/config:/app/config:ro
       - ./app/updates:/app/updates
