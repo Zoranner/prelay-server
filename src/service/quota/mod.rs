@@ -8,7 +8,7 @@ pub(crate) use reservation::{estimate_tokens, QuotaReservations, ReservationGuar
 
 use std::{
     collections::HashMap,
-    sync::{atomic::AtomicU64, Arc, Mutex},
+    sync::{atomic::AtomicU64, Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 
@@ -29,7 +29,13 @@ use crate::{
 };
 
 const CACHE_TTL: Duration = Duration::from_secs(60);
-const ERROR_CACHE_TTL: Duration = Duration::from_secs(15);
+/// 错误读数按连续失败次数退避，避免上游故障期间每次刷新都同步请求。
+const ERROR_BACKOFF: [Duration; 4] = [
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+];
 const PROVIDER_TIMEOUT: Duration = Duration::from_secs(4);
 const LAST_GOOD_TTL: Duration = Duration::from_secs(5 * 60);
 
@@ -37,18 +43,31 @@ const LAST_GOOD_TTL: Duration = Duration::from_secs(5 * 60);
 pub struct QuotaService {
     client: reqwest::Client,
     catalog: Arc<ProviderCatalog>,
-    cache: Arc<Mutex<HashMap<String, CacheEntry>>>,
-    last_good: Arc<Mutex<HashMap<String, LastGood>>>,
+    cache: Arc<Mutex<QuotaCache>>,
+    last_good: Arc<Mutex<HashMap<CacheKey, LastGood>>>,
     reservations: QuotaReservations,
     ttl: Duration,
-    error_ttl: Duration,
 }
 
-#[derive(Clone)]
+#[derive(Default)]
+struct QuotaCache {
+    entries: HashMap<CacheKey, CacheEntry>,
+    /// 按缓存键累计的连续失败次数，成功读数清零。
+    failures: HashMap<CacheKey, u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct CacheKey {
+    provider_id: String,
+    base_url: String,
+    url: String,
+    key_digest: String,
+}
+
 struct CacheEntry {
     inserted_at: Instant,
+    ttl: Duration,
     quota: ProviderQuota,
-    is_error: bool,
 }
 
 #[derive(Clone)]
@@ -62,11 +81,10 @@ impl QuotaService {
         Self {
             client,
             catalog,
-            cache: Arc::new(Mutex::new(HashMap::new())),
+            cache: Arc::new(Mutex::new(QuotaCache::default())),
             last_good: Arc::new(Mutex::new(HashMap::new())),
             reservations: QuotaReservations::default(),
             ttl: CACHE_TTL,
-            error_ttl: ERROR_CACHE_TTL,
         }
     }
 
@@ -209,7 +227,7 @@ impl QuotaService {
         api_key: &str,
     ) -> ProviderQuota {
         let key = cache_key(&provider.id, &provider.base_url, &quota.url, api_key);
-        if let Some(cached) = self.cached(&key) {
+        if let Some(cached) = self.lock_cache().get(&key) {
             return cached;
         }
         let result = tokio::time::timeout(PROVIDER_TIMEOUT, async {
@@ -252,73 +270,46 @@ impl QuotaService {
             },
         };
         quota.read_at = Some(Utc::now().to_rfc3339());
-        if let Some(error) = &quota.error {
+        let error_code = quota.error.as_ref().map(|error| error.code);
+        if let Some(error_code) = error_code {
+            let ttl = self.lock_cache().record_failure(&key);
             if matches!(
-                error.code,
+                error_code,
                 QuotaErrorCode::Unreachable | QuotaErrorCode::InvalidResponse
             ) {
                 if let Some(mut last) = self.last_good(&key) {
                     last.stale = true;
-                    // 旧读数继续展示，但按错误 TTL 退避，避免上游故障时反复同步请求。
-                    self.cache
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .insert(
-                            key,
-                            CacheEntry {
-                                inserted_at: Instant::now(),
-                                quota: last.clone(),
-                                is_error: true,
-                            },
-                        );
+                    // 旧读数继续展示，但按错误读数的退避时长缓存，避免上游故障时反复同步请求。
+                    self.lock_cache().store(&key, last.clone(), ttl);
                     return last;
                 }
             }
-        } else {
-            self.last_good
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .insert(
-                    key.clone(),
-                    LastGood {
-                        at: Instant::now(),
-                        quota: quota.clone(),
-                    },
-                );
+            self.lock_cache().store(&key, quota.clone(), ttl);
+            return quota;
         }
-        self.cache
+        self.last_good
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(
-                key,
-                CacheEntry {
-                    inserted_at: Instant::now(),
+                key.clone(),
+                LastGood {
+                    at: Instant::now(),
                     quota: quota.clone(),
-                    is_error: quota.error.is_some(),
                 },
             );
+        let mut cache = self.lock_cache();
+        cache.record_success(&key);
+        cache.store(&key, quota.clone(), self.ttl);
         quota
     }
 
-    fn cached(&self, key: &str) -> Option<ProviderQuota> {
-        let mut cache = self
-            .cache
+    fn lock_cache(&self) -> MutexGuard<'_, QuotaCache> {
+        self.cache
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let entry = cache.get(key)?;
-        let ttl = if entry.is_error {
-            self.error_ttl
-        } else {
-            self.ttl
-        };
-        if entry.inserted_at.elapsed() > ttl {
-            cache.remove(key);
-            return None;
-        }
-        Some(entry.quota.clone())
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn last_good(&self, key: &str) -> Option<ProviderQuota> {
+    fn last_good(&self, key: &CacheKey) -> Option<ProviderQuota> {
         let mut last_good = self
             .last_good
             .lock()
@@ -332,12 +323,51 @@ impl QuotaService {
     }
 }
 
-fn cache_key(provider_id: &str, base_url: &str, url: &str, api_key: &str) -> String {
+impl QuotaCache {
+    fn get(&mut self, key: &CacheKey) -> Option<ProviderQuota> {
+        let entry = self.entries.get(key)?;
+        if entry.inserted_at.elapsed() > entry.ttl {
+            self.entries.remove(key);
+            return None;
+        }
+        Some(entry.quota.clone())
+    }
+
+    fn store(&mut self, key: &CacheKey, quota: ProviderQuota, ttl: Duration) {
+        self.entries.insert(
+            key.clone(),
+            CacheEntry {
+                inserted_at: Instant::now(),
+                ttl,
+                quota,
+            },
+        );
+    }
+
+    fn record_failure(&mut self, key: &CacheKey) -> Duration {
+        let streak = self.failures.entry(key.clone()).or_insert(0);
+        *streak = streak.saturating_add(1);
+        error_cache_ttl(*streak)
+    }
+
+    fn record_success(&mut self, key: &CacheKey) {
+        self.failures.remove(key);
+    }
+}
+
+fn error_cache_ttl(streak: u32) -> Duration {
+    let step = (streak.saturating_sub(1) as usize).min(ERROR_BACKOFF.len() - 1);
+    ERROR_BACKOFF[step]
+}
+
+fn cache_key(provider_id: &str, base_url: &str, url: &str, api_key: &str) -> CacheKey {
     let digest = Sha256::digest(api_key.as_bytes());
-    format!(
-        "{provider_id}:{base_url}:{url}:{}",
-        base64::engine::general_purpose::STANDARD.encode(digest)
-    )
+    CacheKey {
+        provider_id: provider_id.to_string(),
+        base_url: base_url.to_string(),
+        url: url.to_string(),
+        key_digest: base64::engine::general_purpose::STANDARD.encode(digest),
+    }
 }
 
 fn quota_with_error(code: QuotaErrorCode, message: impl Into<String>) -> ProviderQuota {
