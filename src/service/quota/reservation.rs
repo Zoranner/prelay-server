@@ -175,9 +175,9 @@ impl QuotaReservations {
                     code: V1ErrorCode::SharedQuotaExhausted.as_str(),
                     param: None,
                     message: format!(
-                        "共享额度不足：可用 {} tokens，重置 {}",
+                        "shared quota exhausted: available={} tokens; resets_at={}",
                         available,
-                        window.resets_at.as_deref().unwrap_or("未知")
+                        window.resets_at.as_deref().unwrap_or("unknown")
                     ),
                 });
             }

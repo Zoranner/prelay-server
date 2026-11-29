@@ -179,7 +179,7 @@ async fn exhausted_shared_quota_is_rejected_before_the_upstream_call() {
     assert_eq!(error["error"]["code"], "shared_quota_exhausted");
     let message = error["error"]["message"].as_str().unwrap_or_default();
     assert!(
-        message.contains("共享额度不足"),
+        message.contains("shared quota exhausted"),
         "unexpected error: {error}"
     );
 }

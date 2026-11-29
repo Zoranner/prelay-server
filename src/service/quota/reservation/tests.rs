@@ -6,9 +6,10 @@ use std::{
     thread,
 };
 
-use prelay_protocol::{QuotaUnit, QuotaWindow, QuotaWindowKind};
+use prelay_protocol::{QuotaUnit, QuotaWindow, QuotaWindowKind, V1ErrorCode};
 
 use super::{estimate_tokens, HeldKey, QuotaReservations};
+use crate::error::AppError;
 
 #[test]
 fn estimates_at_least_one_small_request() {
@@ -59,6 +60,35 @@ fn reservations_do_not_overshoot_a_window() {
         }
     });
     assert_eq!(successes.load(Ordering::SeqCst), 10);
+}
+
+#[test]
+fn exhausted_reservation_reports_an_english_diagnostic() {
+    let reservations = QuotaReservations::default();
+    let windows = vec![QuotaWindow {
+        kind: QuotaWindowKind::Day,
+        span_secs: Some(24 * 60 * 60),
+        used_percent: 0.0,
+        resets_at: Some("2026-11-18T00:00:00+08:00".to_string()),
+        remaining: Some(10.0),
+        limit: Some(10.0),
+        unit: Some(QuotaUnit::Tokens),
+        display: None,
+    }];
+    let _guard = reservations
+        .reserve_windows("p", "i", &windows, 10)
+        .expect("first reservation");
+    let error = match reservations.reserve_windows("p", "i", &windows, 1) {
+        Ok(_) => panic!("exhausted quota must reject the reservation"),
+        Err(error) => error,
+    };
+    let AppError::OpenAi { code, message, .. } = error else {
+        panic!("unexpected error: {error:?}");
+    };
+
+    assert_eq!(code, V1ErrorCode::SharedQuotaExhausted.as_str());
+    assert!(message.contains("shared quota exhausted"));
+    assert!(message.is_ascii(), "message must stay ASCII: {message}");
 }
 
 #[test]

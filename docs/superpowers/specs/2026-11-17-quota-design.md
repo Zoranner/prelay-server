@@ -93,7 +93,7 @@ timeout_secs = 8
 - `GET /api/providers/:provider_id/sharing` 返回 `visibility`、`users` 和 `quota`，仅创建人可读。
 - `PATCH /api/providers/:provider_id/sharing` 接收 `visibility`、`users` 和 `quota` 全量替换。
 
-请求进入时按窗口预留估算 token。额度不足返回 429，错误体为 OpenAI 格式，`code` 固定为 `shared_quota_exhausted`，`message` 只带可用的 token 数和重置时间。额度不足会短暂冷却该供应商；预留跟随后端响应体生命周期，流式响应结束或断开后才转为待物化额度。后台物化进度达到该请求的 WAL 提交序列后释放待物化额度；没有序列跟踪时按 15 秒 TTL 兜底。当前预留是进程内状态，不跨服务实例共享。
+请求进入时按窗口预留估算 token。额度不足返回 429，错误体为 OpenAI 格式，`code` 固定为 `shared_quota_exhausted`，`message` 是英文诊断，只带可用的 token 数和重置时间。额度不足会短暂冷却该供应商；预留跟随后端响应体生命周期，流式响应结束或断开后才转为待物化额度。后台物化进度达到该请求的 WAL 提交序列后释放待物化额度；没有序列跟踪时按 15 秒 TTL 兜底。当前预留是进程内状态，不跨服务实例共享。
 
 共享额度按活动记录的总 token 统计；没有 token 计数的活动不计入共享限额。创建者查看被共享人用量暂不实现。
 
