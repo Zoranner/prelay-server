@@ -23,6 +23,8 @@ mod leaderboard;
 mod provider_catalog;
 #[path = "management/provider_operations.rs"]
 mod provider_operations;
+#[path = "management/provider_quota.rs"]
+mod provider_quota;
 #[path = "management/provider_sharing/mod.rs"]
 mod provider_sharing;
 #[path = "management/provider_usage.rs"]

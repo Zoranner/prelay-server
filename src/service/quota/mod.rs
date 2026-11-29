@@ -309,6 +309,12 @@ impl QuotaService {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// 供应商配置变更后丢弃它的读数缓存，让下一次列表查询重新读取上游。
+    pub(crate) fn invalidate_provider(&self, provider_id: &str) {
+        // 只丢弃新鲜度缓存；last_good 保留，供上游暂时失败时继续展示旧读数。
+        self.lock_cache().drop_provider(provider_id);
+    }
+
     fn last_good(&self, key: &CacheKey) -> Option<ProviderQuota> {
         let mut last_good = self
             .last_good
@@ -352,6 +358,12 @@ impl QuotaCache {
 
     fn record_success(&mut self, key: &CacheKey) {
         self.failures.remove(key);
+    }
+
+    fn drop_provider(&mut self, provider_id: &str) {
+        self.entries.retain(|key, _| key.provider_id != provider_id);
+        self.failures
+            .retain(|key, _| key.provider_id != provider_id);
     }
 }
 

@@ -105,17 +105,12 @@ async fn update(
     Path(provider_id): Path<String>,
     ApiJson(input): ApiJson<UpdateProviderRequest>,
 ) -> Result<Json<ProviderResponse>, ApiError> {
-    Ok(Json(
-        state
-            .storage
-            .update_provider_with_catalog(
-                &identity.id,
-                &provider_id,
-                input,
-                &state.provider_catalog,
-            )
-            .await?,
-    ))
+    let provider = state
+        .storage
+        .update_provider_with_catalog(&identity.id, &provider_id, input, &state.provider_catalog)
+        .await?;
+    state.quota.invalidate_provider(&provider_id);
+    Ok(Json(provider))
 }
 
 async fn delete_one(
@@ -127,6 +122,7 @@ async fn delete_one(
         .storage
         .delete_provider(&identity.id, &provider_id)
         .await?;
+    state.quota.invalidate_provider(&provider_id);
     Ok(StatusCode::NO_CONTENT)
 }
 
