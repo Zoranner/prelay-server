@@ -15,7 +15,12 @@
 /config/model_prices.json
 /deploy/.env
 
-.git/
+# Runtime logs and profiles
+*.log
+*.profraw
+*.profdata
+/coverage/
+
 .env
 .env.*
 !/deploy/.env.example
