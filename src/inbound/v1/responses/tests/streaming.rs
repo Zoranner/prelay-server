@@ -105,10 +105,12 @@ async fn native_streaming_restores_custom_tool_calls_after_a_compat_retry() {
     assert!(body.contains(r#""input":"*** Begin Patch\n*** End Patch""#));
     assert!(!body.contains("response.function_call_arguments"));
     assert!(!body.contains(r#""type":"function_call""#));
-    let captured = captured.lock().expect("captured requests");
-    assert_eq!(captured.len(), 2);
-    assert_eq!(captured[0]["tools"][0]["type"], "custom");
-    assert_eq!(captured[1]["tools"][0]["type"], "function");
+    {
+        let captured = captured.lock().expect("captured requests");
+        assert_eq!(captured.len(), 2);
+        assert_eq!(captured[0]["tools"][0]["type"], "custom");
+        assert_eq!(captured[1]["tools"][0]["type"], "function");
+    }
 
     let completed = body
         .lines()

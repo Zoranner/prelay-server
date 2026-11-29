@@ -53,7 +53,8 @@
 
 `ResponseCompatibilityRegistry` 按 `provider id + 上游模型` 记录“需要翻译”的截止时间：
 
-- 首次请求先发原生形状；命中特定 400 后立即记录，TTL 十分钟。
+- 首次请求先发原生形状；翻译重试成功后记录，TTL 十分钟；重试失败不写缓存，避免把同码其他
+  input item 固化成方言问题。
 - TTL 内后续请求直接发翻译形状，不再先打一次 400。
 - TTL 到期后重新尝试原生形状；原生成功即清除记录。
 - 翻译请求成功不会延长 TTL，保证供应商修复后最多十分钟就能恢复原生。
@@ -61,7 +62,8 @@
 
 ## 活动与配额
 
-- 原生 400 是兼容性探测，不单独记录失败活动；最终成功或最终失败只记一条逻辑请求。
+- 原生 400 是兼容性探测，不单独记录失败活动；同一候选内的翻译重试不新增记录；最终失败仍按
+  原有候选 failover 语义记录，可能产生候选级失败记录。
 - 配额预留按候选执行一次，重试不重复预留。
 - 兼容性 400 不直接触发 failover；只有翻译重试也失败后，才按最终错误走原有候选逻辑。
 - 日志只记录 provider、模型和重试事实，不记录请求正文或上游错误正文。
@@ -79,6 +81,7 @@
 
 - `cargo fmt --check`
 - `cargo check -p prelay-server --all-targets`
+- `cargo clippy -p prelay-server --all-targets --all-features -- -D warnings`
 - `cargo test -p prelay-server --lib`（使用独立 PostgreSQL 测试库）
 - `cargo test -p prelay-server --test provider_catalog`
 
@@ -88,6 +91,8 @@
 - 同 `provider + model` 的第二个请求在 TTL 内直接走翻译，不再产生原生 400；
 - 流式 added / arguments / done / completed 全链路，arguments 事件被抑制，存储保持
   custom items；
+- 翻译重试失败不写缓存，后续请求仍先尝试原生形状；
+- 最终 400 后按原有候选 failover，活动记录保持候选级语义；
 - 普通 function 工具、其他 400 和未包含 custom 的请求不受影响。
 
 ## 回滚
@@ -100,3 +105,6 @@
 - 不做启动探测；首次检测仍可能多一次上游 400。
 - 不改变客户端工具声明，也不把 freeform 降级成 function 工具。
 - 不处理 `item_reference` 等需要已保存响应的其他 input item；Prelay 仍按现有方式透传。
+- 流式只保证通过 `response.output_item.done` / `response.completed` 交付完整 custom
+  input；不重放 `response.custom_tool_call_input.delta`，依赖该增量的通用客户端只能读取
+  完整项。

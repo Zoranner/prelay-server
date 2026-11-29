@@ -54,6 +54,40 @@ pub(crate) async fn spawn_custom_tool_native_responses_upstream(
     (format!("http://{addr}"), captured)
 }
 
+pub(crate) async fn spawn_always_rejected_custom_tool_native_responses_upstream(
+) -> (String, Arc<Mutex<Vec<serde_json::Value>>>) {
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let state = captured.clone();
+    let app = Router::new().route(
+        "/responses",
+        post(move |Json(payload): Json<serde_json::Value>| {
+            let state = state.clone();
+            async move {
+                let attempt = {
+                    let mut captured = state.lock().expect("capture upstream request");
+                    let attempt = captured.len();
+                    captured.push(payload.clone());
+                    attempt
+                };
+                if attempt % 2 == 0 {
+                    assert_eq!(payload["tools"][0]["type"], "custom");
+                } else {
+                    assert_eq!(payload["tools"][0]["type"], "function");
+                }
+                (axum::http::StatusCode::BAD_REQUEST, COMPAT_ERROR_BODY).into_response()
+            }
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind upstream");
+    let addr = listener.local_addr().expect("upstream addr");
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("serve upstream");
+    });
+    (format!("http://{addr}"), captured)
+}
+
 pub(crate) async fn spawn_streaming_custom_tool_native_responses_upstream(
 ) -> (String, Arc<Mutex<Vec<serde_json::Value>>>) {
     let captured = Arc::new(Mutex::new(Vec::new()));

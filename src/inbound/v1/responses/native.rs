@@ -74,6 +74,7 @@ pub(super) async fn create_native_response(
     let compat_key = format!("{}:{}", provider.id, model_upstream);
     let mut translate = compat.is_some() && state.responses_compat.needs_translation(&compat_key);
     let mut attempts = 0u8;
+    let mut detected = false;
 
     let upstream_response = loop {
         attempts = attempts.saturating_add(1);
@@ -121,7 +122,11 @@ pub(super) async fn create_native_response(
         };
 
         if response.status().is_success() {
-            if !translate && compat.is_some() {
+            if detected {
+                state
+                    .responses_compat
+                    .mark_translation(&compat_key, RESPONSE_COMPAT_TTL);
+            } else if !translate && compat.is_some() {
                 state.responses_compat.clear(&compat_key);
             }
             break response;
@@ -135,9 +140,7 @@ pub(super) async fn create_native_response(
             && is_custom_tool_compat_error(status, &upstream_body)
         {
             translate = true;
-            state
-                .responses_compat
-                .mark_translation(&compat_key, RESPONSE_COMPAT_TTL);
+            detected = true;
             tracing::info!(
                 provider_id = %provider.id,
                 model_upstream,

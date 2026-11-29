@@ -27,7 +27,10 @@ impl ResponseCompatibilityRegistry {
     }
 
     pub fn mark_translation(&self, key: &str, ttl: Duration) {
-        self.lock().insert(key.to_string(), Instant::now() + ttl);
+        let now = Instant::now();
+        let mut entries = self.lock();
+        entries.retain(|_, until| *until > now);
+        entries.insert(key.to_string(), now + ttl);
     }
 
     pub fn clear(&self, key: &str) {

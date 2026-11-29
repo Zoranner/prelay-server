@@ -11,6 +11,7 @@ pub(super) use candidates::{
     spawn_failing_chat_upstream, spawn_invalid_chat_upstream, spawn_status_chat_upstream,
 };
 pub(super) use custom_tools::{
+    spawn_always_rejected_custom_tool_native_responses_upstream,
     spawn_custom_tool_native_responses_upstream,
     spawn_streaming_custom_tool_native_responses_upstream,
 };
