@@ -51,6 +51,22 @@ pub fn encode_native_responses_request_body(
     model: &str,
     input_items: Option<&[Value]>,
 ) -> Vec<u8> {
+    encode_native_responses_request_body_with_overrides(payload, model, input_items, None)
+}
+
+/// 原生 Responses 直通时允许目录兼容层替换的字段。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NativeResponsesOverrides<'a> {
+    pub tools: Option<&'a [Value]>,
+    pub tool_choice: Option<&'a Value>,
+}
+
+pub fn encode_native_responses_request_body_with_overrides(
+    payload: &Value,
+    model: &str,
+    input_items: Option<&[Value]>,
+    overrides: Option<&NativeResponsesOverrides<'_>>,
+) -> Vec<u8> {
     let mut body = Vec::new();
     serde_json::to_writer(
         &mut body,
@@ -58,6 +74,7 @@ pub fn encode_native_responses_request_body(
             payload,
             model,
             input_items,
+            overrides,
         },
     )
     .expect("serializing a JSON payload into a Vec cannot fail");
@@ -68,6 +85,7 @@ struct PayloadWithModel<'a> {
     payload: &'a Value,
     model: &'a str,
     input_items: Option<&'a [Value]>,
+    overrides: Option<&'a NativeResponsesOverrides<'a>>,
 }
 
 impl Serialize for PayloadWithModel<'_> {
@@ -83,6 +101,8 @@ impl Serialize for PayloadWithModel<'_> {
         let mut replaced_model = false;
         let mut wrote_store = false;
         let mut wrote_input = false;
+        let mut wrote_tools = false;
+        let mut wrote_tool_choice = false;
         for (key, value) in object {
             match key.as_str() {
                 "model" => {
@@ -102,6 +122,24 @@ impl Serialize for PayloadWithModel<'_> {
                         map.serialize_entry(key, value)?;
                     }
                 }
+                "tools" => {
+                    if let Some(tools) = self.overrides.and_then(|overrides| overrides.tools) {
+                        map.serialize_entry(key, tools)?;
+                    } else {
+                        map.serialize_entry(key, value)?;
+                    }
+                    wrote_tools = true;
+                }
+                "tool_choice" => {
+                    if let Some(tool_choice) =
+                        self.overrides.and_then(|overrides| overrides.tool_choice)
+                    {
+                        map.serialize_entry(key, tool_choice)?;
+                    } else {
+                        map.serialize_entry(key, value)?;
+                    }
+                    wrote_tool_choice = true;
+                }
                 _ => map.serialize_entry(key, value)?,
             }
         }
@@ -114,6 +152,18 @@ impl Serialize for PayloadWithModel<'_> {
         if let Some(items) = self.input_items {
             if !wrote_input {
                 map.serialize_entry("input", items)?;
+            }
+        }
+        if let Some(overrides) = self.overrides {
+            if !wrote_tools {
+                if let Some(tools) = overrides.tools {
+                    map.serialize_entry("tools", tools)?;
+                }
+            }
+            if !wrote_tool_choice {
+                if let Some(tool_choice) = overrides.tool_choice {
+                    map.serialize_entry("tool_choice", tool_choice)?;
+                }
             }
         }
         map.end()

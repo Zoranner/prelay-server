@@ -1,0 +1,126 @@
+use std::sync::{Arc, Mutex};
+
+use axum::response::IntoResponse;
+
+use super::*;
+
+const COMPAT_ERROR_BODY: &str = r#"{"error":{"message":"input items may be messages, function calls, function call outputs and reasoning. Item references need stored responses, which are not kept.","type":"invalid_request_error","code":"unsupported_input_item","param":"input"}}"#;
+
+pub(crate) async fn spawn_custom_tool_native_responses_upstream(
+) -> (String, Arc<Mutex<Vec<serde_json::Value>>>) {
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let state = captured.clone();
+    let app = Router::new().route(
+        "/responses",
+        post(move |Json(payload): Json<serde_json::Value>| {
+            let state = state.clone();
+            async move {
+                let attempt = {
+                    let mut captured = state.lock().expect("capture upstream request");
+                    let attempt = captured.len();
+                    captured.push(payload.clone());
+                    attempt
+                };
+                if attempt == 0 {
+                    assert_eq!(payload["tools"][0]["type"], "custom");
+                    return (axum::http::StatusCode::BAD_REQUEST, COMPAT_ERROR_BODY)
+                        .into_response();
+                }
+                assert_eq!(payload["tools"][0]["type"], "function");
+                Json(json!({
+                    "id": "resp_custom",
+                    "object": "response",
+                    "model": "gpt-4.1",
+                    "output": [{
+                        "type": "function_call",
+                        "id": "fc_custom",
+                        "call_id": "call_custom",
+                        "name": "apply_patch",
+                        "arguments": "{\"input\":\"*** Begin Patch\\n*** End Patch\"}"
+                    }],
+                    "usage": {"input_tokens": 3, "output_tokens": 4}
+                }))
+                .into_response()
+            }
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind upstream");
+    let addr = listener.local_addr().expect("upstream addr");
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("serve upstream");
+    });
+    (format!("http://{addr}"), captured)
+}
+
+pub(crate) async fn spawn_streaming_custom_tool_native_responses_upstream(
+) -> (String, Arc<Mutex<Vec<serde_json::Value>>>) {
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let state = captured.clone();
+    let app = Router::new().route(
+        "/responses",
+        post(move |Json(payload): Json<serde_json::Value>| {
+            let state = state.clone();
+            async move {
+                let attempt = {
+                    let mut captured = state.lock().expect("capture upstream request");
+                    let attempt = captured.len();
+                    captured.push(payload.clone());
+                    attempt
+                };
+                assert_eq!(payload["model"], "gpt-4.1");
+                assert_eq!(payload["stream"], true);
+                assert_eq!(payload["store"], false);
+                if attempt == 0 {
+                    assert_eq!(payload["tools"][0]["type"], "custom");
+                    return (
+                        axum::http::StatusCode::BAD_REQUEST,
+                        COMPAT_ERROR_BODY,
+                    )
+                        .into_response();
+                }
+                assert_eq!(payload["tools"][0]["type"], "function");
+                assert_eq!(payload["tools"][0]["name"], "apply_patch");
+                assert_eq!(
+                    payload["input"],
+                    json!([{ "role": "user", "content": "hello" }])
+                );
+                let body = r#"event: response.created
+data: {"type":"response.created","response":{"id":"resp_upstream","status":"in_progress"}}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","output_index":0,"item_id":"item_custom","item":{"type":"function_call","id":"item_custom","call_id":"call_custom","name":"apply_patch","arguments":""}}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","item_id":"item_custom","output_index":0,"delta":"{\"input\":\"*** Begin"}
+
+event: response.function_call_arguments.done
+data: {"type":"response.function_call_arguments.done","item_id":"item_custom","output_index":0,"name":"apply_patch","arguments":"{\"input\":\"*** Begin Patch\\n*** End Patch\"}"}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","output_index":0,"item_id":"item_custom","item":{"type":"function_call","id":"item_custom","call_id":"call_custom","name":"apply_patch","arguments":"{\"input\":\"*** Begin Patch\\n*** End Patch\"}"}}
+
+event: response.completed
+data: {"type":"response.completed","response_id":"resp_upstream","response":{"id":"resp_upstream","status":"completed","output":[{"type":"function_call","id":"item_custom","call_id":"call_custom","name":"apply_patch","arguments":"{\"input\":\"*** Begin Patch\\n*** End Patch\"}"}],"usage":{"input_tokens":3,"output_tokens":4}}}
+
+data: [DONE]
+
+"#;
+                (
+                    [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                    body,
+                )
+                    .into_response()
+            }
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind upstream");
+    let addr = listener.local_addr().expect("upstream addr");
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("serve upstream");
+    });
+    (format!("http://{addr}"), captured)
+}

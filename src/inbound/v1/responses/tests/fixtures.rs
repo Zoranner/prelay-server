@@ -3,11 +3,16 @@ use std::sync::Arc;
 use tokio::sync::Notify;
 
 mod candidates;
+mod custom_tools;
 mod rewriting;
 mod rich;
 
 pub(super) use candidates::{
     spawn_failing_chat_upstream, spawn_invalid_chat_upstream, spawn_status_chat_upstream,
+};
+pub(super) use custom_tools::{
+    spawn_custom_tool_native_responses_upstream,
+    spawn_streaming_custom_tool_native_responses_upstream,
 };
 pub(super) use rewriting::spawn_rewriting_native_responses_upstream;
 pub(super) use rich::spawn_rich_native_responses_upstream;

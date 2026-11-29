@@ -66,6 +66,87 @@ async fn native_streaming_returns_local_id_and_persists_exact_state() {
 }
 
 #[tokio::test]
+async fn native_streaming_restores_custom_tool_calls_after_a_compat_retry() {
+    let (upstream, captured) = spawn_streaming_custom_tool_native_responses_upstream().await;
+    let state = crate::test_support::test_state().await;
+    let provider = test_provider("gpt-4.1", "openai", &upstream, "sk-upstream")
+        .await
+        .expect("create provider");
+    let auth = create_test_endpoint_auth(&state.storage, &provider, "gpt-4.1", "gpt-4.1").await;
+    let identity_id = auth.access.0.identity_id.clone();
+
+    let response = create_response(
+        State(state.clone()),
+        auth.access,
+        V1Json(json!({
+            "model": "gpt-4.1",
+            "input": "hello",
+            "stream": true,
+            "store": true,
+            "tools": [
+                {
+                    "type": "custom",
+                    "name": "apply_patch",
+                    "description": "Apply a patch"
+                }
+            ],
+            "tool_choice": "auto"
+        })),
+    )
+    .await
+    .expect("create response")
+    .into_response();
+    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .expect("read body");
+    let body = String::from_utf8(body.to_vec()).expect("utf8 body");
+
+    assert!(body.contains(r#""type":"custom_tool_call""#));
+    assert!(body.contains(r#""input":"*** Begin Patch\n*** End Patch""#));
+    assert!(!body.contains("response.function_call_arguments"));
+    assert!(!body.contains(r#""type":"function_call""#));
+    let captured = captured.lock().expect("captured requests");
+    assert_eq!(captured.len(), 2);
+    assert_eq!(captured[0]["tools"][0]["type"], "custom");
+    assert_eq!(captured[1]["tools"][0]["type"], "function");
+
+    let completed = body
+        .lines()
+        .find(|line| line.contains("\"type\":\"response.completed\""))
+        .and_then(|line| line.strip_prefix("data: "))
+        .expect("completed event");
+    let completed: serde_json::Value =
+        serde_json::from_str(completed).expect("completed event json");
+    assert_eq!(
+        completed["response"]["output"][0]["type"],
+        "custom_tool_call"
+    );
+    assert_eq!(
+        completed["response"]["output"][0]["input"],
+        "*** Begin Patch\n*** End Patch"
+    );
+    let local_id = completed["response"]["id"]
+        .as_str()
+        .expect("local response id");
+
+    let stored = state
+        .storage
+        .load_response_state(&identity_id, local_id)
+        .await
+        .expect("load response state")
+        .expect("response state exists");
+    assert_eq!(stored.response_items[0]["type"], "custom_tool_call");
+    assert_eq!(
+        stored.response_items[0]["input"],
+        "*** Begin Patch\n*** End Patch"
+    );
+    assert_eq!(
+        stored.request_items,
+        json!([{ "role": "user", "content": "hello" }])
+    );
+}
+
+#[tokio::test]
 async fn returns_responses_sse_when_stream_is_true() {
     let upstream = spawn_streaming_chat_upstream().await;
     let state = crate::test_support::test_state().await;
