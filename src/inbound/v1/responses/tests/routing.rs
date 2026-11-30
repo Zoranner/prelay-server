@@ -321,3 +321,38 @@ async fn falls_over_after_a_failed_compat_retry() {
         1
     );
 }
+
+#[tokio::test]
+async fn invalid_json_after_compat_retry_does_not_poison_the_cache() {
+    let (upstream, captured) =
+        spawn_invalid_custom_tool_native_responses_upstream("not-json", "application/json").await;
+    let state = crate::test_support::test_state().await;
+    let provider = test_provider("gpt-4.1", "openai", &upstream, "sk-upstream")
+        .await
+        .expect("create provider");
+    let auth = create_test_endpoint_auth(&state.storage, &provider, "gpt-4.1", "gpt-4.1").await;
+    let payload = json!({
+        "model": "gpt-4.1",
+        "store": false,
+        "input": "hello",
+        "tools": [{ "type": "custom", "name": "apply_patch", "description": "Apply a patch" }]
+    });
+
+    assert!(create_response(
+        State(state.clone()),
+        auth.access.clone(),
+        V1Json(payload.clone())
+    )
+    .await
+    .is_err());
+    assert!(create_response(State(state), auth.access, V1Json(payload))
+        .await
+        .is_err());
+
+    let captured = captured.lock().expect("captured requests");
+    assert_eq!(captured.len(), 4);
+    assert_eq!(captured[0]["tools"][0]["type"], "custom");
+    assert_eq!(captured[1]["tools"][0]["type"], "function");
+    assert_eq!(captured[2]["tools"][0]["type"], "custom");
+    assert_eq!(captured[3]["tools"][0]["type"], "function");
+}

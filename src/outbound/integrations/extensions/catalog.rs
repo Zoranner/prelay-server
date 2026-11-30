@@ -8,23 +8,22 @@ use std::{
 };
 
 use anyhow::Result;
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use prelay_protocol::{
-    CatalogKind, ExtensionArtifact, ExtensionFile, ExtensionInstallBundle, ExtensionKind,
-    ExtensionMcpManifest, ExtensionPolicy, ExtensionSummary, ExtensionVersion, HOOKS_MANIFEST_PATH,
+    CatalogKind, ExtensionInstallBundle, ExtensionPolicy, ExtensionSummary, ExtensionVersion,
 };
 use tokio::sync::{Mutex, RwLock};
 
 use super::{
     config::ExtensionCatalogConfig,
     gitea::{GiteaClient, GiteaFileError},
-    mcp::validate_mcp_manifest,
     package::{
         classify_paths, policy_from_topics, valid_extension_file_path, valid_repository_name,
         versions_from_tags, ClassifiedPackage, TopicPolicy,
     },
 };
 
+mod bundle;
+mod required;
 const README_PATH: &str = "README.md";
 
 #[derive(Clone)]
@@ -136,112 +135,6 @@ impl ExtensionCatalog {
         self.entry(repository).await?;
         let version = self.version(repository, tag).await?;
         self.bundle_from_version(repository, &version).await
-    }
-
-    async fn bundle_from_version(
-        &self,
-        repository: &str,
-        version: &ExtensionVersion,
-    ) -> Result<ExtensionInstallBundle, CatalogError> {
-        let paths = self
-            .gitea
-            .tree_paths(repository, &version.commit_sha)
-            .await
-            .map_err(|_| CatalogError::Unavailable)?;
-        let classification = self
-            .classify_version(&paths)
-            .await?
-            .ok_or(CatalogError::VersionNotFound)?;
-        let mut artifacts = Vec::with_capacity(classification.artifacts.len());
-        for artifact in classification.artifacts {
-            let mut files = Vec::with_capacity(artifact.paths.len());
-            for path in artifact.paths {
-                let content = self.file(repository, &version.commit_sha, &path).await?;
-                if requires_utf8_content(artifact.kind, &path)
-                    && std::str::from_utf8(&content).is_err()
-                {
-                    return Err(CatalogError::ContentInvalid);
-                }
-                if artifact.kind == ExtensionKind::Hook
-                    && path == HOOKS_MANIFEST_PATH
-                    && serde_json::from_slice::<serde_json::Value>(&content).is_err()
-                {
-                    return Err(CatalogError::ContentInvalid);
-                }
-                files.push(ExtensionFile {
-                    content_base64: BASE64.encode(content),
-                    path,
-                });
-            }
-            if artifact.kind == ExtensionKind::Mcp {
-                let content = BASE64
-                    .decode(
-                        files
-                            .first()
-                            .ok_or(CatalogError::ContentInvalid)?
-                            .content_base64
-                            .as_str(),
-                    )
-                    .map_err(|_| CatalogError::ContentInvalid)?;
-                let manifest = serde_json::from_slice::<ExtensionMcpManifest>(&content)
-                    .map_err(|_| CatalogError::ContentInvalid)?;
-                validate_mcp_manifest(&manifest)?;
-            }
-            artifacts.push(ExtensionArtifact {
-                kind: artifact.kind,
-                files,
-            });
-        }
-        Ok(ExtensionInstallBundle {
-            name: repository.to_string(),
-            version: version.clone(),
-            artifacts,
-        })
-    }
-
-    async fn validate_required_package(
-        &self,
-        repository: &str,
-        version: &ExtensionVersion,
-        classification: &ClassifiedPackage,
-    ) -> Result<(), CatalogError> {
-        for artifact in &classification.artifacts {
-            match artifact.kind {
-                ExtensionKind::Mcp => {
-                    let path = artifact.paths.first().ok_or(CatalogError::ContentInvalid)?;
-                    let content = self.file(repository, &version.commit_sha, path).await?;
-                    let manifest = serde_json::from_slice::<ExtensionMcpManifest>(&content)
-                        .map_err(|_| CatalogError::ContentInvalid)?;
-                    validate_mcp_manifest(&manifest)?;
-                }
-                ExtensionKind::Hook => {
-                    if !artifact
-                        .paths
-                        .iter()
-                        .any(|path| path.as_str() == HOOKS_MANIFEST_PATH)
-                    {
-                        return Err(CatalogError::ContentInvalid);
-                    }
-                    let content = self
-                        .file(repository, &version.commit_sha, HOOKS_MANIFEST_PATH)
-                        .await?;
-                    serde_json::from_slice::<serde_json::Value>(&content)
-                        .map_err(|_| CatalogError::ContentInvalid)?;
-                }
-                ExtensionKind::Skill => {
-                    for path in artifact
-                        .paths
-                        .iter()
-                        .filter(|path| path.ends_with("/SKILL.md"))
-                    {
-                        let content = self.file(repository, &version.commit_sha, path).await?;
-                        std::str::from_utf8(&content).map_err(|_| CatalogError::ContentInvalid)?;
-                    }
-                }
-                ExtensionKind::Rule | ExtensionKind::Unknown => {}
-            }
-        }
-        Ok(())
     }
 
     async fn entry(&self, repository: &str) -> Result<CatalogEntry, CatalogError> {
@@ -447,14 +340,5 @@ impl ExtensionCatalog {
         };
         self.files.write().await.insert(key, content.clone());
         Ok(content)
-    }
-}
-
-fn requires_utf8_content(kind: ExtensionKind, path: &str) -> bool {
-    match kind {
-        ExtensionKind::Rule | ExtensionKind::Mcp => true,
-        ExtensionKind::Hook => path == HOOKS_MANIFEST_PATH,
-        ExtensionKind::Skill => path.ends_with("/SKILL.md"),
-        ExtensionKind::Unknown => false,
     }
 }

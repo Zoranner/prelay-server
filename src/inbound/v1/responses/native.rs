@@ -1,6 +1,6 @@
 use axum::{
     body::Body,
-    http::{header, StatusCode},
+    http::header,
     response::{IntoResponse, Response},
     Json,
 };
@@ -10,13 +10,8 @@ use serde_json::Value;
 use crate::domain::activity::ActivityErrorCode;
 use crate::{
     codec::activity::conversation_events_from_responses_output,
-    codec::providers::responses::{
-        encode_native_responses_request_body, encode_native_responses_request_body_with_overrides,
-        CustomToolCompat, CustomToolStreamState, NativeResponsesOverrides,
-    },
-    codec::providers::spec::{
-        provider_upstream_base_url, with_provider_headers, RequestHeaderContext, UpstreamProtocol,
-    },
+    codec::providers::responses::{CustomToolCompat, CustomToolStreamState},
+    codec::providers::spec::{provider_upstream_base_url, UpstreamProtocol},
     codec::{
         bridge::stream::{native_responses_sse_with_stats, with_sse_keepalive},
         internal::InternalRequest,
@@ -40,6 +35,12 @@ use super::{
     candidate::ResponseBridgeContext,
     native_input::prepare_native_input,
     stream_rewrite::rewrite_response_stream,
+};
+
+mod compat;
+use compat::{
+    build_native_request_body, build_upstream_request, is_custom_tool_compat_error,
+    record_compatibility_on_completion, record_compatibility_result,
 };
 
 pub(super) struct NativeResponseRequest<'a> {
@@ -122,13 +123,6 @@ pub(super) async fn create_native_response(
         };
 
         if response.status().is_success() {
-            if detected {
-                state
-                    .responses_compat
-                    .mark_translation(&compat_key, RESPONSE_COMPAT_TTL);
-            } else if !translate && compat.is_some() {
-                state.responses_compat.clear(&compat_key);
-            }
             break response;
         }
 
@@ -150,42 +144,18 @@ pub(super) async fn create_native_response(
         }
 
         let error_message = upstream_failure_message(status, &upstream_body);
-        record_completed_turn(
+        record_upstream_failure(
             state,
-            CompletedTurnRecord {
-                identity_id: context.identity_id.clone(),
-                activity: ActivityInsert {
-                    protocol_in: "responses".to_string(),
-                    protocol_out: "responses".to_string(),
-                    protocol_upstream: "responses".to_string(),
-                    provider_id: provider.id.clone(),
-                    provider_name: provider.name.clone(),
-                    provider_type: provider.provider_type.clone(),
-                    endpoint_name: context.endpoint_name.clone(),
-                    model_requested: context.model_requested.clone(),
-                    model_upstream: model_upstream.to_string(),
-                    status: "failed".to_string(),
-                    http_status: status.as_u16() as i64,
-                    error_code: Some(ActivityErrorCode::UPSTREAM_STATUS.to_string()),
-                    error_message: Some(error_message.clone()),
-                    is_streaming: context.is_streaming,
-                    input_tokens: None,
-                    output_tokens: None,
-                    reasoning_tokens: None,
-                    cache_read_tokens: None,
-                    cache_write_tokens: None,
-                    latency_ms: context.started_at.elapsed().as_millis() as i64,
-                    upstream_latency_ms: Some(upstream_started_at.elapsed().as_millis() as i64),
-                    first_token_ms: None,
-                    tool_call_count: None,
-                    upstream_request_id: None,
-                },
-                session: context.session.clone(),
+            &context,
+            &provider,
+            UpstreamFailure {
+                protocol_upstream: "responses",
+                model_upstream,
+                status,
+                error_code: ActivityErrorCode::UPSTREAM_STATUS,
+                error_message: error_message.clone(),
+                upstream_latency_ms: Some(upstream_started_at.elapsed().as_millis() as i64),
                 request_events: request_events.clone(),
-                response_events: Vec::new(),
-                response_state: None,
-                started_at: context.started_at_wall,
-                finished_at: Utc::now(),
             },
         )
         .await?;
@@ -220,6 +190,10 @@ pub(super) async fn create_native_response(
                     return Err(error);
                 }
             };
+
+        let compatibility_stats = stream_stats.clone();
+        let compat_active = compat.is_some();
+
         let stream = rewrite_response_stream(
             stream,
             context.response_id.clone(),
@@ -259,25 +233,33 @@ pub(super) async fn create_native_response(
             tool_call_count: None,
             upstream_request_id: None,
         };
-        let body = Body::from_stream(with_sse_keepalive(
-            record_stream_with_journal(
-                state,
-                context.identity_id.clone(),
-                stream,
-                log,
-                context.started_at,
-                context.started_at_wall,
-                StreamRecording {
-                    stats: stream_stats,
-                    rollout: StreamRollout {
-                        request_events: request_events.clone(),
-                        session: context.session.clone(),
-                    },
-                    session,
+        let recorded = record_stream_with_journal(
+            state,
+            context.identity_id.clone(),
+            stream,
+            log,
+            context.started_at,
+            context.started_at_wall,
+            StreamRecording {
+                stats: stream_stats,
+                rollout: StreamRollout {
+                    request_events: request_events.clone(),
+                    session: context.session.clone(),
                 },
-            )
-            .await?,
-        ));
+                session,
+            },
+        )
+        .await?;
+        let recorded = record_compatibility_on_completion(
+            recorded,
+            compatibility_stats,
+            state.responses_compat.clone(),
+            compat_key.clone(),
+            detected,
+            translate,
+            compat_active,
+        );
+        let body = Body::from_stream(with_sse_keepalive(recorded));
         return Ok((
             [(header::CONTENT_TYPE, "text/event-stream; charset=utf-8")],
             body,
@@ -346,6 +328,14 @@ pub(super) async fn create_native_response(
                 return Err(error);
             }
         };
+    record_compatibility_result(
+        &state.responses_compat,
+        &compat_key,
+        detected,
+        translate,
+        compat.is_some(),
+    );
+
     let response_state = request.store.then(|| {
         let request_items = Value::Array(input_items.to_vec());
         let response_items = response
@@ -439,120 +429,5 @@ pub(super) async fn create_native_response(
 
     Ok(Json(response).into_response())
 }
-
-/// 兼容性 400 命中后，缓存该 provider + model 需要翻译的时间。
-const RESPONSE_COMPAT_TTL: std::time::Duration = std::time::Duration::from_secs(10 * 60);
-
-fn build_native_request_body(
-    payload: &Value,
-    model_upstream: &str,
-    input_items: &[Value],
-    compat: Option<&CustomToolCompat>,
-    translate: bool,
-) -> Vec<u8> {
-    if !translate {
-        return encode_native_responses_request_body(payload, model_upstream, Some(input_items));
-    }
-    let compat = compat.expect("translation requires an active custom tool plan");
-    let custom = compat.prepare_request(payload, input_items);
-    let overrides = NativeResponsesOverrides {
-        tools: custom.tools.as_deref(),
-        tool_choice: custom.tool_choice.as_ref(),
-    };
-    encode_native_responses_request_body_with_overrides(
-        payload,
-        model_upstream,
-        Some(custom.input_items.as_ref()),
-        Some(&overrides),
-    )
-}
-
-fn build_upstream_request(
-    state: &AppState,
-    provider: &crate::domain::registry::ProviderConfig,
-    client: &reqwest::Client,
-    upstream_url: &str,
-    session_id: &str,
-    body: Vec<u8>,
-) -> reqwest::RequestBuilder {
-    with_provider_headers(
-        client
-            .post(upstream_url)
-            .bearer_auth(&provider.api_key)
-            .header(header::CONTENT_TYPE, "application/json"),
-        state
-            .provider_catalog
-            .provider_request_headers(&provider.provider_type),
-        &RequestHeaderContext {
-            session_id: Some(session_id),
-        },
-    )
-    .body(body)
-}
-
-/// 只把上游明确判定为“不支持该 input item”的 400 当成方言问题。
-fn is_custom_tool_compat_error(status: StatusCode, body: &str) -> bool {
-    if status != StatusCode::BAD_REQUEST {
-        return false;
-    }
-    let Ok(value) = serde_json::from_str::<Value>(body) else {
-        return false;
-    };
-    value
-        .get("error")
-        .unwrap_or(&value)
-        .get("code")
-        .and_then(Value::as_str)
-        == Some("unsupported_input_item")
-}
-
 #[cfg(test)]
-mod tests {
-    use axum::http::StatusCode;
-    use serde_json::json;
-
-    use super::is_custom_tool_compat_error;
-
-    #[test]
-    fn detects_the_unsupported_input_item_error() {
-        let body = json!({
-            "error": {
-                "code": "unsupported_input_item",
-                "message": "input items may be messages, function calls, function call outputs and reasoning. Item references need stored responses, which are not kept.",
-                "type": "invalid_request_error",
-                "param": "input"
-            }
-        })
-        .to_string();
-
-        assert!(is_custom_tool_compat_error(StatusCode::BAD_REQUEST, &body));
-    }
-
-    #[test]
-    fn ignores_other_bad_requests_and_statuses() {
-        let body = json!({
-            "error": {
-                "code": "invalid_request_error",
-                "message": "bad request"
-            }
-        })
-        .to_string();
-        assert!(!is_custom_tool_compat_error(StatusCode::BAD_REQUEST, &body));
-        assert!(!is_custom_tool_compat_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &body
-        ));
-
-        let unsupported = json!({
-            "error": {
-                "code": "unsupported_input_item",
-                "message": "unsupported input item"
-            }
-        })
-        .to_string();
-        assert!(!is_custom_tool_compat_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &unsupported
-        ));
-    }
-}
+mod tests;
