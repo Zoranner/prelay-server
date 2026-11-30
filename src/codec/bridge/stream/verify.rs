@@ -59,10 +59,11 @@ pub(crate) async fn verify_upstream_sse_head(
                     message: "upstream returned an empty response".to_string(),
                 });
             }
-            Err(error) => {
+            Err(_) => {
                 return Err(AppError::Upstream {
                     status: None,
-                    message: format!("upstream connect failed: {error}"),
+                    // reqwest's Display includes the request URL; do not forward it.
+                    message: "upstream stream failed".to_string(),
                 });
             }
         }
@@ -113,6 +114,7 @@ mod tests {
     };
     use futures::{stream, StreamExt};
     use std::convert::Infallible;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
     /// 启动一个只服务一次请求的测试上游，返回可被 verify 消费的响应。
@@ -152,6 +154,51 @@ mod tests {
             .send()
             .await
             .expect("test response")
+    }
+
+    #[tokio::test]
+    async fn stream_read_errors_do_not_expose_the_upstream_url() {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind test listener");
+        let address = listener.local_addr().expect("local addr");
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept test connection");
+            let mut request = [0_u8; 1024];
+            let read = socket.read(&mut request).await.expect("read test request");
+            assert!(read > 0, "test client must send a request");
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\nZZ\r\n",
+                )
+                .await
+                .expect("write invalid chunk");
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        });
+
+        let mut response = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("build test client")
+            .get(format!("http://user:secret@{address}/private"))
+            .send()
+            .await
+            .expect("test response");
+
+        let error = verify_upstream_sse_head(&mut response)
+            .await
+            .expect_err("an invalid chunk must fail");
+        match error {
+            AppError::Upstream {
+                status: None,
+                message,
+            } => {
+                assert_eq!(message, "upstream stream failed");
+                assert!(!message.contains("secret"));
+                assert!(!message.contains(&address.to_string()));
+            }
+            other => panic!("expected an upstream stream error, got {other:?}"),
+        }
     }
 
     #[tokio::test]

@@ -108,9 +108,11 @@ pub async fn send_with_timeout(
                 timeout.as_secs()
             ),
         }),
-        Ok(Err(error)) => Err(AppError::Upstream {
+        // reqwest's Display includes the request URL, which may contain userinfo or
+        // private paths. Keep the /v1-facing message free of upstream addresses.
+        Ok(Err(_)) => Err(AppError::Upstream {
             status: None,
-            message: format!("upstream connect failed: {error}"),
+            message: "upstream connect failed".to_string(),
         }),
         Err(_) => Err(AppError::Upstream {
             status: Some(StatusCode::GATEWAY_TIMEOUT),
@@ -352,6 +354,47 @@ mod tests {
         );
         assert!(error.is_timeout(), "expected a timeout error: {error:?}");
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn connection_errors_do_not_expose_the_upstream_url() {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind test listener");
+        let address = listener.local_addr().expect("test listener address");
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.expect("accept test connection");
+            drop(socket);
+        });
+
+        let policy = UpstreamPolicy {
+            connect_timeout: Duration::from_secs(1),
+            read_timeout: Duration::from_secs(5),
+            max_retries: 0,
+            retry_backoff: Duration::ZERO,
+            max_candidates: None,
+        };
+        let client = build_client(&policy).expect("build test upstream client");
+        let error = send_with_timeout(
+            &policy,
+            client
+                .post(format!("http://user:secret@{address}/private?token=secret"))
+                .body("{}"),
+        )
+        .await
+        .expect_err("a dropped connection must fail");
+
+        match error {
+            AppError::Upstream {
+                status: None,
+                message,
+            } => {
+                assert_eq!(message, "upstream connect failed");
+                assert!(!message.contains("secret"));
+                assert!(!message.contains(&address.to_string()));
+            }
+            other => panic!("expected an upstream error, got {other:?}"),
+        }
     }
 
     #[tokio::test]
