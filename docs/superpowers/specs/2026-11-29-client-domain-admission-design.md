@@ -14,7 +14,7 @@
 
 - `CreateIdentityRequest` 增加可选字段 `computer_domain`。旧版客户端不发送该字段时按未上报处理，服务端仍能解析请求；新版客户端连接旧服务端时，旧服务端忽略未知字段。
 - `ProtocolErrorCode` 增加稳定错误码 `computer_domain_not_allowed`，HTTP 状态为 403。响应体只包含固定诊断文本 `client computer domain is not permitted`。
-- 域字符串按客户端原样传输；服务端在比较前做去空白、去尾点、转小写，不做子域推导。
+- 客户端上报完整 DNS 域名；服务端在比较前对配置和上报值都做去空白、去尾点、转小写，不做 NetBIOS 映射或子域推导。
 
 ## 服务端行为
 
@@ -25,8 +25,9 @@
 
 ## 客户端行为
 
-- 通过 `NetGetJoinInformation` 读取计算机加入的域，只接受 `NetSetupDomainName`；工作组、未加入域或读取失败都上报空值。
-- 注册请求携带该值；服务端返回 `computer_domain_not_allowed` 时，客户端按稳定错误码显示“当前计算机所在域没有权限连接该服务。”，不显示服务端诊断。
+- 通过 `NetGetJoinInformation` 判断计算机是否加入域，只接受 `NetSetupDomainName`；域名值通过 `GetComputerNameExW(ComputerNameDnsDomain)` 读取完整 DNS 域名，不读取 NetBIOS 域名。
+- 上报前去除空白和尾点并转小写；工作组、未加入域、读取失败或 DNS 域名为空都上报空值。
+- 注册请求携带该值；服务端返回 `computer_domain_not_allowed` 时，客户端按稳定错误码提示当前计算机所在域不在允许范围内；未检测到域时提示未检测到当前计算机所在域。域名由客户端本地附带，不使用服务端回显，也不显示服务端诊断。
 - 连接失败时不保存服务地址。
 
 ## 验证

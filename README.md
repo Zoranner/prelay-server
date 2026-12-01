@@ -148,7 +148,7 @@ Compose 固定拉取 `ghcr.io/zoranner/prelay-server:0.8.0`，并以只读方式
 
 ## 客户端准入
 
-服务端可以按客户端计算机加入的 Windows 域限制连接范围。桌面客户端在注册身份时上报本机域，服务端在 `POST /api/identities` 校验；不在名单内的客户端收到 403 和 `computer_domain_not_allowed`，桌面端在“连接服务地址”时提示当前计算机所在域没有权限连接该服务，响应和提示都不包含配置的域名。
+服务端可以按客户端计算机加入的 DNS 域限制连接范围。桌面客户端在注册身份时通过 `GetComputerNameExW(ComputerNameDnsDomain)` 上报完整 DNS 域名（如 `rd.kim`），不读取或上报 NetBIOS 域名；Windows 显示的网络名称简称（如 `RD`）不能匹配 `rd.kim`。服务端在 `POST /api/identities` 校验；不在名单内的客户端收到 403 和 `computer_domain_not_allowed`，桌面端提示当前计算机所在域不在允许范围内。提示使用客户端本机读取并上报的域，未检测到域时单独提示；响应和提示都不回显服务端配置的 allowlist。
 
 - `CLIENT_DOMAIN_ALLOWLIST`：逗号分隔的完整域名列表，大小写不敏感；未设置或为空表示不限制。只做完整域名精确匹配，不自动包含子域，多个域需要逐个列出。
 - 未上报域、处于工作组或未加入域的机器，在配置名单后一律拒绝。

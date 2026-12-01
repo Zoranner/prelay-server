@@ -90,6 +90,15 @@ mod tests {
     }
 
     #[test]
+    fn matches_the_full_dns_namespace_without_netbios_or_subdomain_fallback() {
+        let policy = ClientDomainPolicy::from_allowlist(Some("rd.kim"));
+
+        assert!(policy.allows(Some("rd.kim")));
+        assert!(!policy.allows(Some("RD")));
+        assert!(!policy.allows(Some("sub.rd.kim")));
+    }
+
+    #[test]
     fn rejects_missing_domain_when_restricted() {
         let policy = ClientDomainPolicy::from_allowlist(Some("corp.example.com"));
 
