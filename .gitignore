@@ -12,6 +12,7 @@
 /server/target/
 /client/
 /data/
+/updates/
 /config/model_prices.json
 /deploy/.env
 
