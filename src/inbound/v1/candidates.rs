@@ -9,6 +9,10 @@ use crate::{
     service::quota::ReservationGuard,
 };
 
+mod summary;
+
+use summary::{aggregate_candidate_failures, CandidateFailure};
+
 pub(super) async fn run_endpoint_model_candidates<T, F, Fut, R, RFut>(
     candidates: Vec<ResolvedEndpointProvider>,
     failover: &FailoverRegistry,
@@ -23,18 +27,23 @@ where
     RFut: Future<Output = Result<ReservationGuard, AppError>>,
 {
     let policy = crate::outbound::client::policy();
-    let mut last_upstream_error = None;
+    let ordered = order_candidates(candidates, failover);
+    let total_candidates = ordered.len();
+    let limit = policy.max_candidates.unwrap_or(usize::MAX);
+    let mut failures = Vec::new();
 
-    for resolved in order_candidates(candidates, failover)
-        .into_iter()
-        .take(policy.max_candidates.unwrap_or(usize::MAX))
-    {
+    for resolved in ordered.into_iter().take(limit) {
         let provider_id = resolved.provider.id.clone();
+        let provider_name = resolved.provider.name.clone();
         let guard = match reserve(&resolved).await {
             Ok(guard) => guard,
             Err(error) => {
                 failover.rest(&provider_id, Duration::from_secs(30));
-                last_upstream_error = Some(error);
+                failures.push(CandidateFailure {
+                    provider_id,
+                    provider_name,
+                    error,
+                });
                 continue;
             }
         };
@@ -48,7 +57,11 @@ where
                 if let Some(base) = crate::service::failover::rest_base(&error) {
                     failover.rest(&provider_id, base);
                 }
-                last_upstream_error = Some(error);
+                failures.push(CandidateFailure {
+                    provider_id,
+                    provider_name,
+                    error,
+                });
             }
             Err(error) => {
                 drop(guard);
@@ -57,7 +70,15 @@ where
         }
     }
 
-    Err(last_upstream_error.unwrap_or(no_candidate_error))
+    match failures.len() {
+        0 => Err(no_candidate_error),
+        1 if total_candidates <= 1 => Err(failures.remove(0).error),
+        _ => Err(aggregate_candidate_failures(
+            &failures,
+            total_candidates,
+            limit,
+        )),
+    }
 }
 
 /// 把预留绑定到响应体生命周期，流式响应结束或断开后才释放。
@@ -124,6 +145,20 @@ mod tests {
         AppError::Upstream {
             status: Some(StatusCode::from_u16(status).expect("valid status")),
             message: String::new(),
+        }
+    }
+
+    fn upstream_error_with_message(status: u16, message: &str) -> AppError {
+        AppError::Upstream {
+            status: Some(StatusCode::from_u16(status).expect("valid status")),
+            message: message.to_string(),
+        }
+    }
+
+    fn expect_error<T>(result: Result<T, AppError>) -> AppError {
+        match result {
+            Ok(_) => panic!("expected candidate failure"),
+            Err(error) => error,
         }
     }
 
@@ -226,6 +261,113 @@ mod tests {
 
         assert!(result.is_err());
         assert_eq!(*tried.lock().expect("tried"), vec!["a"]);
+    }
+
+    #[tokio::test]
+    async fn all_candidate_failures_are_aggregated() {
+        let registry = FailoverRegistry::default();
+
+        let result = run_endpoint_model_candidates(
+            vec![provider("a"), provider("b")],
+            &registry,
+            AppError::BadRequest("no candidate".to_string()),
+            |_| async { Ok::<_, AppError>(crate::service::quota::ReservationGuard::none()) },
+            |candidate| async move {
+                match candidate.provider.id.as_str() {
+                    "a" => Err::<&str, _>(upstream_error_with_message(402, "Insufficient Balance")),
+                    "b" => {
+                        Err::<&str, _>(upstream_error_with_message(400, "unsupported_input_item"))
+                    }
+                    _ => unreachable!("unexpected provider"),
+                }
+            },
+        )
+        .await;
+
+        let error = expect_error(result);
+        let AppError::OpenAi {
+            status,
+            error_type,
+            code,
+            message,
+            ..
+        } = error
+        else {
+            panic!("unexpected error: {error:?}");
+        };
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert_eq!(error_type, "api_error");
+        assert_eq!(code, "upstream_status");
+        assert!(message.starts_with("all 2 provider candidates failed:"));
+        assert!(message.contains(
+            "provider a (a): 402 Payment Required [upstream_status] - Insufficient Balance"
+        ));
+        assert!(message.contains(
+            "provider b (b): 400 Bad Request [upstream_status] - unsupported_input_item"
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_single_candidate_failure_keeps_its_original_status() {
+        let registry = FailoverRegistry::default();
+
+        let result = run_endpoint_model_candidates(
+            vec![provider("a")],
+            &registry,
+            AppError::BadRequest("no candidate".to_string()),
+            |_| async { Ok::<_, AppError>(crate::service::quota::ReservationGuard::none()) },
+            |_| async { Err::<&str, _>(upstream_error(402)) },
+        )
+        .await;
+
+        match expect_error(result) {
+            AppError::Upstream {
+                status: Some(status),
+                ..
+            } => assert_eq!(status, StatusCode::PAYMENT_REQUIRED),
+            error => panic!("unexpected error: {error:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn reservation_failure_is_included_in_the_summary() {
+        let registry = FailoverRegistry::default();
+
+        let result = run_endpoint_model_candidates(
+            vec![provider("a"), provider("b")],
+            &registry,
+            AppError::BadRequest("no candidate".to_string()),
+            |candidate| {
+                let provider_id = candidate.provider.id.clone();
+                async move {
+                    if provider_id == "a" {
+                        Err(AppError::OpenAi {
+                            status: StatusCode::TOO_MANY_REQUESTS,
+                            error_type: "insufficient_quota",
+                            code: "shared_quota_exhausted",
+                            param: None,
+                            message: "shared quota exhausted: available=0 tokens".to_string(),
+                        })
+                    } else {
+                        Ok(crate::service::quota::ReservationGuard::none())
+                    }
+                }
+            },
+            |candidate| async move {
+                assert_eq!(candidate.provider.id, "b");
+                Err::<&str, _>(upstream_error(402))
+            },
+        )
+        .await;
+
+        let error = expect_error(result);
+        let AppError::OpenAi { message, .. } = error else {
+            panic!("unexpected error: {error:?}");
+        };
+        assert!(message.contains(
+            "provider a (a): 429 Too Many Requests [shared_quota_exhausted] - shared quota exhausted"
+        ));
+        assert!(message.contains("provider b (b): 402 Payment Required [upstream_status]"));
     }
 
     #[tokio::test]
