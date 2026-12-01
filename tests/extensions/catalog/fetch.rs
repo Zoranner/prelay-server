@@ -1,7 +1,7 @@
 use prelay_protocol::{CatalogKind, ExtensionPolicy};
-use prelay_server::outbound::integrations::extensions::{
-    CatalogError, ExtensionCatalog, ExtensionCatalogConfig,
-};
+use prelay_server::outbound::integrations::extensions::CatalogError;
+
+use super::support::serve_catalog;
 #[tokio::test]
 async fn lists_deprecated_packages_but_rejects_their_install_bundle() {
     use axum::{routing::get, Json, Router};
@@ -339,21 +339,4 @@ async fn rejects_a_required_package_with_an_invalid_hook_definition() {
         catalog.list(CatalogKind::Plugin).await.unwrap_err(),
         CatalogError::Unavailable
     );
-}
-
-async fn serve_catalog(app: axum::Router) -> ExtensionCatalog {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind Gitea test server");
-    let address = listener.local_addr().expect("read test server address");
-    tokio::spawn(async move {
-        axum::serve(listener, app)
-            .await
-            .expect("serve Gitea test server");
-    });
-    ExtensionCatalog::new(
-        reqwest::Client::new(),
-        ExtensionCatalogConfig::new(format!("http://{address}"), "agents", None, 300)
-            .expect("valid Gitea test configuration"),
-    )
 }

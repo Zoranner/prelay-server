@@ -1,39 +1,32 @@
-use std::{
-    collections::HashMap,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-    time::Instant,
-};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use anyhow::Result;
 use prelay_protocol::{
     CatalogKind, ExtensionInstallBundle, ExtensionPolicy, ExtensionSummary, ExtensionVersion,
 };
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::RwLock;
 
 use super::{
     config::ExtensionCatalogConfig,
     gitea::{GiteaClient, GiteaFileError},
-    package::{
-        classify_paths, policy_from_topics, valid_extension_file_path, valid_repository_name,
-        versions_from_tags, ClassifiedPackage, TopicPolicy,
-    },
+    package::{valid_extension_file_path, valid_repository_name, versions_from_tags},
 };
 
 mod bundle;
+mod cache;
 mod required;
+mod scan;
+
+use cache::{Begin, CatalogCache, Lookup, RevalidationGuard};
+
 const README_PATH: &str = "README.md";
 
 #[derive(Clone)]
 pub struct ExtensionCatalog {
     config: ExtensionCatalogConfig,
     gitea: GiteaClient,
-    cache: Arc<RwLock<Option<CachedCatalog>>>,
+    cache: Arc<CatalogCache>,
     files: Arc<RwLock<HashMap<FileCacheKey, Vec<u8>>>>,
-    refresh_lock: Arc<Mutex<()>>,
-    refreshing: Arc<AtomicBool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,11 +40,6 @@ pub enum CatalogError {
 #[derive(Clone)]
 struct CatalogEntry {
     summary: ExtensionSummary,
-}
-
-struct CachedCatalog {
-    loaded_at: Instant,
-    entries: Vec<CatalogEntry>,
 }
 
 #[derive(Hash, Eq, PartialEq)]
@@ -78,18 +66,20 @@ impl ExtensionCatalog {
     }
 
     pub fn new(client: reqwest::Client, config: ExtensionCatalogConfig) -> Self {
+        let cache = Arc::new(CatalogCache::new(config.cache_ttl()));
         Self {
             gitea: GiteaClient::new(client, config.clone()),
             config,
-            cache: Arc::new(RwLock::new(None)),
+            cache,
             files: Arc::new(RwLock::new(HashMap::new())),
-            refresh_lock: Arc::new(Mutex::new(())),
-            refreshing: Arc::new(AtomicBool::new(false)),
         }
     }
 
     pub fn warm(&self) {
-        self.refresh_in_background();
+        if let Some(guard) = self.cache.begin_revalidation() {
+            tracing::info!("extension catalog warm-up started");
+            self.spawn_refresh(guard);
+        }
     }
 
     pub async fn list(
@@ -159,161 +149,97 @@ impl ExtensionCatalog {
             .ok_or(CatalogError::VersionNotFound)
     }
 
+    /// 读取目录缓存：命中直接返回；过期先返回旧快照并排入一次后台重验证；
+    /// 为空时等待 single-flight 刷新，或在上次失败后的退避窗口内快速失败。
+    /// 逐请求的命中与过期走 debug，扫描、发布和退避等状态变化走 info。
     async fn entries(&self) -> Result<Vec<CatalogEntry>, CatalogError> {
-        if let Some(cached) = self.cache.read().await.as_ref() {
-            if cached.loaded_at.elapsed() < self.config.cache_ttl() {
-                return Ok(cached.entries.clone());
+        match self.cache.lookup().await {
+            Lookup::Fresh { entries, age } => {
+                tracing::debug!(
+                    age_ms = age.as_millis() as u64,
+                    "extension catalog cache hit"
+                );
+                Ok(entries)
             }
-            let entries = cached.entries.clone();
-            self.refresh_in_background();
-            return Ok(entries);
+            Lookup::Stale { entries, age } => {
+                tracing::debug!(
+                    age_ms = age.as_millis() as u64,
+                    ttl_seconds = self.cache.ttl().as_secs(),
+                    "extension catalog cache expired"
+                );
+                self.revalidate_expired(age);
+                Ok(entries)
+            }
+            Lookup::Empty => self.refresh().await,
         }
-        self.refresh().await
     }
 
-    fn refresh_in_background(&self) {
-        if self.refreshing.swap(true, Ordering::AcqRel) {
+    fn revalidate_expired(&self, age: Duration) {
+        let Some(guard) = self.cache.begin_revalidation() else {
             return;
-        }
+        };
+        tracing::info!(
+            age_ms = age.as_millis() as u64,
+            ttl_seconds = self.cache.ttl().as_secs(),
+            "extension catalog cache expired; revalidating in background"
+        );
+        self.spawn_refresh(guard);
+    }
+
+    fn spawn_refresh(&self, guard: RevalidationGuard) {
         let catalog = self.clone();
         tokio::spawn(async move {
-            if catalog.refresh().await.is_err() {
-                tracing::warn!("failed to refresh extension catalog");
-            }
-            catalog.refreshing.store(false, Ordering::Release);
+            let _guard = guard;
+            let _ = catalog.refresh().await;
         });
     }
 
+    /// single-flight 刷新：只有拿到闸门且缓存仍未新鲜的请求负责扫描；
+    /// 等待者复用同一次结果，失败后的退避窗口内直接返回不可用。
     async fn refresh(&self) -> Result<Vec<CatalogEntry>, CatalogError> {
-        let _guard = self.refresh_lock.lock().await;
-        let entries = self.scan().await.map_err(|_| CatalogError::Unavailable)?;
-        let previous = self
-            .cache
-            .read()
-            .await
-            .as_ref()
-            .map(|cached| cached.entries.clone())
-            .unwrap_or_default();
-        for entry in &entries {
-            let before = previous
-                .iter()
-                .find(|item| item.summary.name == entry.summary.name)
-                .map(|item| item.summary.policy);
-            if before != Some(entry.summary.policy) {
+        match self.cache.begin().await {
+            Begin::Reuse {
+                entries,
+                waited,
+                reused_total,
+            } => {
                 tracing::info!(
-                    repository = %entry.summary.name,
-                    policy = ?entry.summary.policy,
-                    "extension policy updated"
+                    waited_ms = waited.as_millis() as u64,
+                    reused_total,
+                    "extension catalog refresh reused a fresh snapshot"
                 );
+                Ok(entries)
             }
-        }
-        *self.cache.write().await = Some(CachedCatalog {
-            loaded_at: Instant::now(),
-            entries: entries.clone(),
-        });
-        Ok(entries)
-    }
-
-    async fn scan(&self) -> Result<Vec<CatalogEntry>> {
-        let mut entries = Vec::new();
-        for repository in self.gitea.repositories().await? {
-            if !valid_repository_name(&repository) {
-                continue;
+            Begin::Backoff {
+                retry_in,
+                consecutive_failures,
+            } => {
+                tracing::debug!(
+                    retry_in_ms = retry_in.as_millis() as u64,
+                    consecutive_failures,
+                    "extension catalog refresh skipped during retry backoff"
+                );
+                Err(CatalogError::Unavailable)
             }
-            let topics = self.gitea.topics(&repository).await?;
-            let topic_policy = policy_from_topics(&topics);
-            let Some(latest) = versions_from_tags(self.gitea.versions(&repository).await?)
-                .into_iter()
-                .next()
-            else {
-                if topic_policy != TopicPolicy::Normal {
-                    tracing::warn!(
-                        repository = %repository,
-                        ?topic_policy,
-                        "package topic ignored because it has no release tag"
-                    );
-                }
-                continue;
-            };
-            let paths = self
-                .gitea
-                .tree_paths(&repository, &latest.commit_sha)
-                .await?;
-            let classification = match self.classify_version(&paths).await {
-                Ok(Some(classification)) => classification,
-                Ok(None) => {
-                    if topic_policy == TopicPolicy::Required {
-                        anyhow::bail!(
-                            "required extension package {repository} has no recognized artifact"
-                        );
-                    }
-                    continue;
+            Begin::Lead(lead) => match self.scan().await {
+                Ok(entries) => {
+                    let previous = lead.publish(entries.clone()).await;
+                    log_policy_changes(&previous, &entries);
+                    tracing::info!(entries = entries.len(), "extension catalog cache updated");
+                    Ok(entries)
                 }
                 Err(error) => {
-                    if topic_policy == TopicPolicy::Required {
-                        anyhow::bail!("required extension package {repository} is invalid");
-                    }
+                    let backoff = lead.fail();
                     tracing::warn!(
-                        repository = %repository,
-                        ?error,
-                        "skipping extension package with invalid content"
+                        error = %format!("{error:#}"),
+                        retry_in_ms = backoff.retry_in.as_millis() as u64,
+                        consecutive_failures = backoff.consecutive_failures,
+                        "extension catalog scan failed"
                     );
-                    continue;
+                    Err(CatalogError::Unavailable)
                 }
-            };
-            let policy = match (classification.catalog_kind, topic_policy) {
-                (CatalogKind::Rule, TopicPolicy::Normal) => ExtensionPolicy::Normal,
-                (CatalogKind::Rule, _) => {
-                    tracing::warn!(
-                        repository = %repository,
-                        "rule package ignores topic policy"
-                    );
-                    ExtensionPolicy::Normal
-                }
-                (CatalogKind::Plugin, TopicPolicy::Conflict) => {
-                    tracing::warn!(
-                        repository = %repository,
-                        "package has conflicting topic policy"
-                    );
-                    continue;
-                }
-                (CatalogKind::Plugin, TopicPolicy::Normal) => ExtensionPolicy::Normal,
-                (CatalogKind::Plugin, TopicPolicy::Required) => ExtensionPolicy::Required,
-                (CatalogKind::Plugin, TopicPolicy::Deprecated) => ExtensionPolicy::Deprecated,
-            };
-            if policy == ExtensionPolicy::Required {
-                self.validate_required_package(&repository, &latest, &classification)
-                    .await
-                    .map_err(|_| {
-                        anyhow::anyhow!("required extension package {repository} is invalid")
-                    })?;
-            }
-            entries.push(CatalogEntry {
-                summary: ExtensionSummary {
-                    name: repository.clone(),
-                    repository: format!(
-                        "{}/{}/{}",
-                        self.config.gitea_url(),
-                        self.config.organization(),
-                        repository
-                    ),
-                    latest,
-                    catalog_kind: Some(classification.catalog_kind),
-                    artifacts: classification.artifact_summaries(),
-                    policy,
-                },
-            });
+            },
         }
-        entries.sort_by(|left, right| left.summary.repository.cmp(&right.summary.repository));
-        Ok(entries)
-    }
-
-    async fn classify_version(
-        &self,
-        paths: &[String],
-    ) -> Result<Option<ClassifiedPackage>, CatalogError> {
-        let path_refs = paths.iter().map(String::as_str).collect::<Vec<_>>();
-        Ok(classify_paths(&path_refs))
     }
 
     async fn file(
@@ -340,5 +266,22 @@ impl ExtensionCatalog {
         };
         self.files.write().await.insert(key, content.clone());
         Ok(content)
+    }
+}
+
+/// 新快照与上一份快照的策略差异只在真正变化时记录，避免每轮扫描刷屏。
+fn log_policy_changes(previous: &[CatalogEntry], entries: &[CatalogEntry]) {
+    for entry in entries {
+        let before = previous
+            .iter()
+            .find(|item| item.summary.name == entry.summary.name)
+            .map(|item| item.summary.policy);
+        if before != Some(entry.summary.policy) {
+            tracing::info!(
+                repository = %entry.summary.name,
+                policy = ?entry.summary.policy,
+                "extension policy updated"
+            );
+        }
     }
 }

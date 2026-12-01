@@ -1,11 +1,24 @@
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::Duration};
 
 use anyhow::{Context, Result};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
-use reqwest::{header::AUTHORIZATION, Client};
+use rand::Rng;
+use reqwest::{
+    header::{HeaderMap, AUTHORIZATION, RETRY_AFTER},
+    Client, StatusCode,
+};
 use serde::Deserialize;
 
 use super::{config::ExtensionCatalogConfig, package::GiteaTag};
+
+/// 同一请求最多尝试两次：限流和上游瞬时错误重试一次，仍失败就交给目录级退避。
+const MAX_ATTEMPTS: usize = 2;
+/// 上游没有给出可用的 `Retry-After` 时的默认等待。
+const DEFAULT_RETRY_DELAY: Duration = Duration::from_millis(250);
+/// 单次重试的最长等待；超过这个值宁可让整轮扫描失败并进入退避，也不阻塞冷启动请求。
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(2);
+/// 重试抖动上限，避免并发扫描在同一时刻再次撞上限流。
+const RETRY_JITTER_MILLIS: u64 = 150;
 
 #[derive(Debug)]
 pub(super) enum GiteaFileError {
@@ -139,24 +152,58 @@ impl GiteaClient {
         query: &[(&str, &str)],
     ) -> Result<T> {
         let url = format!("{}/api/v1/{path}", self.config.gitea_url());
-        let mut request = self
-            .client
-            .get(url)
-            .query(query)
-            .header("user-agent", "prelay-server");
-        if let Some(token) = self.config.read_token() {
-            request = request.header(AUTHORIZATION, format!("token {token}"));
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            let mut request = self
+                .client
+                .get(&url)
+                .query(query)
+                .header("user-agent", "prelay-server");
+            if let Some(token) = self.config.read_token() {
+                request = request.header(AUTHORIZATION, format!("token {token}"));
+            }
+            let response = request
+                .send()
+                .await
+                .context("request Gitea extension catalog")?;
+            if response.status().is_success() {
+                return response
+                    .json()
+                    .await
+                    .context("decode Gitea extension catalog response");
+            }
+            if attempt < MAX_ATTEMPTS {
+                if let Some(retry_in) = retry_delay(response.status(), response.headers()) {
+                    tokio::time::sleep(retry_in).await;
+                    continue;
+                }
+            }
+            let error = match response.error_for_status() {
+                Ok(_) => anyhow::anyhow!("Gitea returned an unexpected status"),
+                Err(error) => anyhow::Error::new(error),
+            };
+            return Err(error.context("Gitea extension catalog request failed"));
         }
-        request
-            .send()
-            .await
-            .context("request Gitea extension catalog")?
-            .error_for_status()
-            .context("Gitea extension catalog request failed")?
-            .json()
-            .await
-            .context("decode Gitea extension catalog response")
     }
+}
+
+/// 只对 429 与 5xx 重试；`Retry-After` 超过上限时放弃重试。
+fn retry_delay(status: StatusCode, headers: &HeaderMap) -> Option<Duration> {
+    if status != StatusCode::TOO_MANY_REQUESTS && !status.is_server_error() {
+        return None;
+    }
+    let requested = headers
+        .get(RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map(Duration::from_secs)
+        .unwrap_or(DEFAULT_RETRY_DELAY);
+    if requested > MAX_RETRY_DELAY {
+        return None;
+    }
+    let jitter = Duration::from_millis(rand::thread_rng().gen_range(0..=RETRY_JITTER_MILLIS));
+    Some(requested + jitter)
 }
 
 #[derive(Deserialize)]
