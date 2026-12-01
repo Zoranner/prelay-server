@@ -252,6 +252,37 @@ async fn retry_failure_does_not_poison_the_compat_cache() {
 }
 
 #[tokio::test]
+async fn retries_without_item_references_after_a_stored_response_400() {
+    let (upstream, captured) = spawn_item_reference_native_responses_upstream().await;
+    let state = crate::test_support::test_state().await;
+    let provider = test_provider("gpt-4.1", "openai", &upstream, "sk-upstream")
+        .await
+        .expect("create provider");
+    let auth = create_test_endpoint_auth(&state.storage, &provider, "gpt-4.1", "gpt-4.1").await;
+
+    let response = create_response(
+        State(state),
+        auth.access,
+        V1Json(json!({
+            "model": "gpt-4.1",
+            "store": false,
+            "input": [
+                { "role": "user", "content": "hello" },
+                { "type": "item_reference", "id": "ref_previous" }
+            ]
+        })),
+    )
+    .await
+    .expect("retry without item references");
+    let response = response_json(response).await;
+
+    assert_eq!(response["output"][0]["content"][0]["text"], "continued");
+
+    let captured = captured.lock().expect("captured requests");
+    assert_eq!(captured.len(), 2);
+}
+
+#[tokio::test]
 async fn falls_over_after_a_failed_compat_retry() {
     let (primary_upstream, primary_captured) =
         spawn_always_rejected_custom_tool_native_responses_upstream().await;

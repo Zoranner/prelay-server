@@ -14,6 +14,7 @@ pub(super) use custom_tools::{
     spawn_always_rejected_custom_tool_native_responses_upstream,
     spawn_custom_tool_native_responses_upstream,
     spawn_invalid_custom_tool_native_responses_upstream,
+    spawn_item_reference_native_responses_upstream,
     spawn_streaming_custom_tool_native_responses_upstream,
 };
 pub(super) use rewriting::spawn_rewriting_native_responses_upstream;

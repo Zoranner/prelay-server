@@ -33,14 +33,15 @@ use crate::{
 use super::{
     activity::{record_upstream_failure, upstream_error_details, UpstreamFailure},
     candidate::ResponseBridgeContext,
-    native_input::prepare_native_input,
+    native_input::{prepare_native_input, strip_item_references},
     stream_rewrite::rewrite_response_stream,
 };
 
 mod compat;
 use compat::{
     build_native_request_body, build_upstream_request, is_custom_tool_compat_error,
-    record_compatibility_on_completion, record_compatibility_result,
+    is_item_reference_compat_error, record_compatibility_on_completion,
+    record_compatibility_result,
 };
 
 pub(super) struct NativeResponseRequest<'a> {
@@ -68,17 +69,16 @@ pub(super) async fn create_native_response(
     let upstream_started_at = std::time::Instant::now();
     let client = state.provider_client(&provider.provider_type)?;
     let image_budget_policy = image_budget::policy();
-    let (input_items, request_events) =
+    let (mut input_items, request_events) =
         prepare_native_input(payload, input_items, image_budget_policy)?;
     let compat = CustomToolCompat::from_payload(payload, input_items.as_ref());
     let compat = compat.is_active().then_some(compat);
     let compat_key = format!("{}:{}", provider.id, model_upstream);
     let mut translate = compat.is_some() && state.responses_compat.needs_translation(&compat_key);
-    let mut attempts = 0u8;
+    let mut stripped_item_references = false;
     let mut detected = false;
 
     let upstream_response = loop {
-        attempts = attempts.saturating_add(1);
         let upstream_request_body = build_native_request_body(
             payload,
             model_upstream,
@@ -128,11 +128,20 @@ pub(super) async fn create_native_response(
 
         let status = response.status();
         let upstream_body = response.text().await.unwrap_or_default();
-        if !translate
-            && attempts == 1
-            && compat.is_some()
-            && is_custom_tool_compat_error(status, &upstream_body)
-        {
+        if !stripped_item_references && is_item_reference_compat_error(status, &upstream_body) {
+            let stripped = strip_item_references(input_items.as_ref());
+            if stripped.len() < input_items.len() {
+                stripped_item_references = true;
+                input_items = std::borrow::Cow::Owned(stripped);
+                tracing::info!(
+                    provider_id = %provider.id,
+                    model_upstream,
+                    "retrying the Responses request without item references"
+                );
+                continue;
+            }
+        }
+        if !translate && compat.is_some() && is_custom_tool_compat_error(status, &upstream_body) {
             translate = true;
             detected = true;
             tracing::info!(

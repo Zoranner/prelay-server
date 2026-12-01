@@ -19,6 +19,15 @@ pub(super) fn prepare_native_input<'a>(
     Ok((budgeted, events))
 }
 
+/// 上游不保存 Responses 存储时，`item_reference` 无法解析；其余 item 都自带完整内容。
+pub(super) fn strip_item_references(input_items: &[Value]) -> Vec<Value> {
+    input_items
+        .iter()
+        .filter(|item| item.get("type").and_then(Value::as_str) != Some("item_reference"))
+        .cloned()
+        .collect()
+}
+
 pub(super) fn budget_input_items<'a>(
     input_items: &'a [Value],
     policy: &ImageBudgetPolicy,
@@ -67,5 +76,46 @@ pub(super) fn budget_input_items<'a>(
                 report.dropped_images, report.remaining_bytes, policy.max_bytes
             )))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::strip_item_references;
+
+    #[test]
+    fn strips_only_item_references() {
+        let items = vec![
+            json!({ "role": "user", "content": "hello" }),
+            json!({ "type": "item_reference", "id": "ref_1" }),
+            json!({
+                "type": "function_call",
+                "call_id": "call_1",
+                "name": "read_file",
+                "arguments": "{}"
+            }),
+        ];
+
+        assert_eq!(
+            strip_item_references(&items),
+            vec![
+                json!({ "role": "user", "content": "hello" }),
+                json!({
+                    "type": "function_call",
+                    "call_id": "call_1",
+                    "name": "read_file",
+                    "arguments": "{}"
+                }),
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_input_without_item_references_unchanged() {
+        let items = vec![json!({ "type": "message", "role": "user", "content": "hi" })];
+
+        assert_eq!(strip_item_references(&items), items);
     }
 }

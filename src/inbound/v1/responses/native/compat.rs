@@ -85,6 +85,25 @@ pub(super) fn is_custom_tool_compat_error(status: StatusCode, body: &str) -> boo
         == Some("unsupported_input_item")
 }
 
+/// 上游不保存 Responses 存储时，客户端带来的 `item_reference` 无法解析。
+/// 只匹配同时指明 stored responses 的 400，避免把其它 input 校验错误当成引用问题。
+pub(super) fn is_item_reference_compat_error(status: StatusCode, body: &str) -> bool {
+    if status != StatusCode::BAD_REQUEST {
+        return false;
+    }
+    let Ok(value) = serde_json::from_str::<Value>(body) else {
+        return false;
+    };
+    let error = value.get("error").unwrap_or(&value);
+    let input_item_error =
+        error.get("code").and_then(Value::as_str) == Some("unsupported_input_item");
+    let needs_stored_responses = error
+        .get("message")
+        .and_then(Value::as_str)
+        .is_some_and(|message| message.contains("Item references need stored responses"));
+    input_item_error && needs_stored_responses
+}
+
 /// 只有在响应内容已经通过解析或 SSE 头校验后，才更新方言缓存。
 pub(super) fn record_compatibility_result(
     registry: &ResponseCompatibilityRegistry,
@@ -169,4 +188,39 @@ where
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+
+    use super::is_item_reference_compat_error;
+
+    const ITEM_REFERENCE_BODY: &str = r#"{"error":{"message":"input items may be messages, function calls, function call outputs and reasoning. Item references need stored responses, which are not kept.","type":"invalid_request_error","code":"unsupported_input_item","param":"input"}}"#;
+
+    #[test]
+    fn matches_the_stored_response_400() {
+        assert!(is_item_reference_compat_error(
+            StatusCode::BAD_REQUEST,
+            ITEM_REFERENCE_BODY
+        ));
+    }
+
+    #[test]
+    fn ignores_custom_tool_dialect_errors_and_other_statuses() {
+        let custom_tool = r#"{"error":{"message":"custom tools are not supported","code":"unsupported_input_item"}}"#;
+
+        assert!(!is_item_reference_compat_error(
+            StatusCode::BAD_REQUEST,
+            custom_tool
+        ));
+        assert!(!is_item_reference_compat_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ITEM_REFERENCE_BODY
+        ));
+        assert!(!is_item_reference_compat_error(
+            StatusCode::BAD_REQUEST,
+            "not-json"
+        ));
+    }
 }
