@@ -206,7 +206,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           name: Prelay Server ${{ needs.prepare.outputs.version }}
-          body: ""
+          body: "Server image: ghcr.io/zoranner/prelay-server; offline images: linux-amd64 and linux-arm64."
           files: |
             artifacts/*.tar
           fail_on_unmatched_files: true
