@@ -168,22 +168,74 @@ display_name = "Text model"
 }
 
 #[test]
-fn deepseek_templates_stop_after_answering_questions() {
-    for instructions in [
-        include_str!("../../config/catalog/models/instructions/deepseek-v4-pro.md"),
-        include_str!("../../config/catalog/models/instructions/deepseek-flash.md"),
-    ] {
+fn deepseek_templates_cover_runtime_contract_without_team_rules() {
+    let templates = [
+        (
+            "deepseek-flash",
+            include_str!("../../config/catalog/models/instructions/deepseek-flash.md"),
+        ),
+        (
+            "deepseek-v4-pro",
+            include_str!("../../config/catalog/models/instructions/deepseek-v4-pro.md"),
+        ),
+    ];
+
+    for (name, instructions) in templates {
+        for required in [
+            "apply_patch",
+            "AGENTS.md",
+            "SKILL.md",
+            "阶段结论",
+            "简单问题",
+            "拦截信息",
+            "未覆盖边界",
+            "提问、质疑和要方案不构成修改授权",
+            "先回答并停下",
+            "先做只读取证",
+        ] {
+            assert!(
+                instructions.contains(required),
+                "{name} 基础指令缺少运行契约内容：{required}"
+            );
+        }
+
+        for forbidden in [
+            "## 核心原则",
+            "## 协作与委派",
+            "## 提交与发布",
+            "## 文档与产物",
+            "## DeepSeek 特有约束",
+        ] {
+            assert!(
+                !instructions.contains(forbidden),
+                "{name} 基础指令不应复制规则包章节：{forbidden}"
+            );
+        }
+
         assert!(
-            !instructions.contains("先简短回答，再继续未完成的原任务"),
-            "基础指令不能要求回答后继续原任务"
+            !instructions.contains("Prelay"),
+            "{name} 基础指令不应绑定具体分发产品"
         );
+
         assert!(
-            instructions.contains("提问、质疑和要方案不构成修改授权"),
-            "基础指令必须明确提问不构成修改授权"
+            !instructions.contains("大量文件"),
+            "{name} 基础指令不应为破坏性操作留下数量漏洞"
         );
+
         assert!(
-            instructions.contains("先回答并停下"),
-            "基础指令必须要求回答后停下"
+            !instructions.contains("\n\n\n"),
+            "{name} 基础指令不应包含连续空行"
+        );
+
+        assert!(
+            instructions.chars().count() < 3000,
+            "{name} 基础指令体量过大，疑似重新承担规则包职责"
         );
     }
+
+    assert_eq!(
+        include_str!("../../config/catalog/models/instructions/deepseek-flash.md"),
+        include_str!("../../config/catalog/models/instructions/deepseek-v4-pro.md"),
+        "两份 DeepSeek 模板应保持一致"
+    );
 }
