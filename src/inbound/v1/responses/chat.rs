@@ -64,6 +64,7 @@ pub(super) async fn create_chat_response(
     } = bridge;
     let ResponseBridgeContext {
         identity_id,
+        endpoint_id,
         endpoint_name,
         response_id,
         model_requested,
@@ -76,6 +77,7 @@ pub(super) async fn create_chat_response(
     } = context;
     let failure_context = ResponseBridgeContext {
         identity_id: identity_id.clone(),
+        endpoint_id: endpoint_id.clone(),
         endpoint_name: endpoint_name.clone(),
         response_id: response_id.clone(),
         model_requested: model_requested.clone(),

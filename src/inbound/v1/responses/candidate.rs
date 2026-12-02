@@ -24,6 +24,7 @@ use super::{
 
 pub(super) struct ResponseBridgeContext {
     pub(super) identity_id: String,
+    pub(super) endpoint_id: String,
     pub(super) endpoint_name: String,
     pub(super) response_id: String,
     pub(super) model_requested: String,
@@ -68,6 +69,7 @@ pub(super) async fn create_response_with_candidate(
     };
     let context = ResponseBridgeContext {
         identity_id: access.identity_id.clone(),
+        endpoint_id: access.endpoint_id.clone(),
         endpoint_name: access.endpoint_name.clone(),
         response_id,
         model_requested,

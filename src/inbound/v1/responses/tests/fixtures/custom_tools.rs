@@ -60,6 +60,85 @@ pub(crate) async fn spawn_item_reference_native_responses_upstream(
     (format!("http://{addr}"), captured)
 }
 
+pub(crate) async fn spawn_output_only_custom_tool_native_responses_upstream(
+) -> (String, Arc<Mutex<Vec<serde_json::Value>>>) {
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let state = captured.clone();
+    let app = Router::new().route(
+        "/responses",
+        post(move |Json(payload): Json<serde_json::Value>| {
+            let state = state.clone();
+            async move {
+                let attempt = {
+                    let mut captured = state.lock().expect("capture upstream request");
+                    let attempt = captured.len();
+                    captured.push(payload.clone());
+                    attempt
+                };
+                let items = payload["input"].as_array().expect("input items");
+                if attempt == 0 {
+                    assert_eq!(payload["tools"][0]["type"], "custom");
+                    return Json(json!({
+                        "id": "resp_ready",
+                        "object": "response",
+                        "model": "gpt-4.1",
+                        "output": [{
+                            "type": "message",
+                            "role": "assistant",
+                            "content": [{ "type": "output_text", "text": "ready" }]
+                        }],
+                        "usage": {"input_tokens": 3, "output_tokens": 1}
+                    }))
+                    .into_response();
+                }
+                if attempt == 1 {
+                    assert_eq!(items[0]["type"], "item_reference");
+                    assert_eq!(items[1]["type"], "custom_tool_call_output");
+                    return (
+                        axum::http::StatusCode::BAD_REQUEST,
+                        ITEM_REFERENCE_ERROR_BODY,
+                    )
+                        .into_response();
+                }
+                if attempt == 2 {
+                    assert!(items.iter().all(|item| item["type"] != "item_reference"));
+                    assert_eq!(items[0]["type"], "custom_tool_call_output");
+                    return (
+                        axum::http::StatusCode::BAD_REQUEST,
+                        ITEM_REFERENCE_ERROR_BODY,
+                    )
+                        .into_response();
+                }
+                assert_eq!(items[0]["type"], "function_call_output");
+                assert_eq!(items[0]["call_id"], "call_patch");
+                assert_eq!(items[0]["output"], "Success");
+                Json(json!({
+                    "id": "resp_output_only",
+                    "object": "response",
+                    "model": "gpt-4.1",
+                    "output": [{
+                        "type": "function_call",
+                        "id": "fc_output_only",
+                        "call_id": "call_next",
+                        "name": "apply_patch",
+                        "arguments": "{\"input\":\"*** Begin Patch\\n*** End Patch\"}"
+                    }],
+                    "usage": {"input_tokens": 3, "output_tokens": 4}
+                }))
+                .into_response()
+            }
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind upstream");
+    let addr = listener.local_addr().expect("upstream addr");
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("serve upstream");
+    });
+    (format!("http://{addr}"), captured)
+}
+
 pub(crate) async fn spawn_custom_tool_native_responses_upstream(
 ) -> (String, Arc<Mutex<Vec<serde_json::Value>>>) {
     let captured = Arc::new(Mutex::new(Vec::new()));

@@ -22,6 +22,37 @@ use crate::{
 /// 兼容性 400 命中后，缓存该 provider + model 需要翻译的时间。
 pub(super) const RESPONSE_COMPAT_TTL: Duration = Duration::from_secs(10 * 60);
 
+/// 构造请求级 custom 工具兼容计划，并维护 endpoint + model 作用域的工具名缓存。
+pub(super) fn prepare_custom_tool_compat(
+    state: &AppState,
+    payload: &Value,
+    input_items: &[Value],
+    provider_id: &str,
+    model_upstream: &str,
+    endpoint_id: &str,
+    model_requested: &str,
+) -> Option<CustomToolCompat> {
+    let mut compat = CustomToolCompat::from_payload(payload, input_items);
+    let key = format!("{endpoint_id}:{model_requested}");
+    if compat.has_custom_output() && compat.names().is_empty() {
+        compat.seed_names(state.responses_compat.custom_tool_names(&key));
+        if compat.names().is_empty() {
+            tracing::warn!(
+                provider_id,
+                model_upstream,
+                "custom tool output has no known custom tool names; response calls cannot be restored"
+            );
+        }
+    }
+    if !compat.names().is_empty() {
+        state.responses_compat.remember_custom_tools(
+            &key,
+            compat.names().iter().cloned(),
+            RESPONSE_COMPAT_TTL,
+        );
+    }
+    compat.is_active().then_some(compat)
+}
 pub(super) fn build_native_request_body(
     payload: &Value,
     model_upstream: &str,

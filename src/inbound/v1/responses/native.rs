@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::domain::activity::ActivityErrorCode;
 use crate::{
     codec::activity::conversation_events_from_responses_output,
-    codec::providers::responses::{CustomToolCompat, CustomToolStreamState},
+    codec::providers::responses::CustomToolStreamState,
     codec::providers::spec::{provider_upstream_base_url, UpstreamProtocol},
     codec::{
         bridge::stream::{native_responses_sse_with_stats, with_sse_keepalive},
@@ -40,7 +40,7 @@ use super::{
 mod compat;
 use compat::{
     build_native_request_body, build_upstream_request, is_custom_tool_compat_error,
-    is_item_reference_compat_error, record_compatibility_on_completion,
+    is_item_reference_compat_error, prepare_custom_tool_compat, record_compatibility_on_completion,
     record_compatibility_result,
 };
 
@@ -71,8 +71,15 @@ pub(super) async fn create_native_response(
     let image_budget_policy = image_budget::policy();
     let (mut input_items, request_events) =
         prepare_native_input(payload, input_items, image_budget_policy)?;
-    let compat = CustomToolCompat::from_payload(payload, input_items.as_ref());
-    let compat = compat.is_active().then_some(compat);
+    let compat = prepare_custom_tool_compat(
+        state,
+        payload,
+        input_items.as_ref(),
+        &provider.id,
+        model_upstream,
+        &context.endpoint_id,
+        &context.model_requested,
+    );
     let compat_key = format!("{}:{}", provider.id, model_upstream);
     let mut translate = compat.is_some() && state.responses_compat.needs_translation(&compat_key);
     let mut stripped_item_references = false;

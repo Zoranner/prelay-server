@@ -245,3 +245,62 @@ fn stays_inactive_without_custom_tools() {
 
     assert!(!compat.is_active());
 }
+
+#[test]
+fn activates_for_output_only_custom_tool_continuations() {
+    let items = vec![json!({
+        "type": "custom_tool_call_output",
+        "call_id": "call_patch",
+        "output": "Success"
+    })];
+    let compat = CustomToolCompat::from_payload(&json!({}), &items);
+
+    assert!(compat.is_active());
+    let request = compat.prepare_request(&json!({}), &items);
+    assert_eq!(request.input_items[0]["type"], "function_call_output");
+    assert_eq!(request.input_items[0]["call_id"], "call_patch");
+    assert_eq!(request.input_items[0]["output"], "Success");
+    assert!(request.tools.is_none());
+}
+
+#[test]
+fn restores_custom_calls_after_output_only_names_are_seeded() {
+    let items = vec![json!({
+        "type": "custom_tool_call_output",
+        "call_id": "call_patch",
+        "output": "Success"
+    })];
+    let mut compat = CustomToolCompat::from_payload(&json!({}), &items);
+    compat.seed_names(["apply_patch".to_string()]);
+
+    let mut response = json!({
+        "output": [{
+            "type": "function_call",
+            "call_id": "call_next",
+            "name": "apply_patch",
+            "arguments": "{\"input\":\"*** Begin Patch\"}"
+        }]
+    });
+    compat.translate_response(&mut response);
+
+    assert_eq!(response["output"][0]["type"], "custom_tool_call");
+    assert_eq!(response["output"][0]["input"], "*** Begin Patch");
+}
+
+#[test]
+fn translates_custom_tool_choice_without_known_names() {
+    let items = vec![json!({
+        "type": "custom_tool_call_output",
+        "call_id": "call_patch",
+        "output": "Success"
+    })];
+    let compat = CustomToolCompat::from_payload(&json!({}), &items);
+
+    assert_eq!(
+        compat.translate_tool_choice(&json!({
+            "type": "custom",
+            "name": "apply_patch"
+        })),
+        Some(json!({ "type": "function", "name": "apply_patch" }))
+    );
+}

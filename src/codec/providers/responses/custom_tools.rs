@@ -9,11 +9,13 @@ use serde_json::{json, Value};
 #[derive(Debug, Clone, Default)]
 pub struct CustomToolCompat {
     names: BTreeSet<String>,
+    has_custom_output: bool,
 }
 
 impl CustomToolCompat {
     pub fn from_payload(payload: &Value, input_items: &[Value]) -> Self {
         let mut names = BTreeSet::new();
+        let mut has_custom_output = false;
         if let Some(tools) = payload.get("tools").and_then(Value::as_array) {
             for tool in tools {
                 if tool.get("type").and_then(Value::as_str) == Some("custom") {
@@ -24,17 +26,40 @@ impl CustomToolCompat {
             }
         }
         for item in input_items {
-            if item.get("type").and_then(Value::as_str) == Some("custom_tool_call") {
-                if let Some(name) = item.get("name").and_then(Value::as_str) {
-                    names.insert(name.to_string());
+            match item.get("type").and_then(Value::as_str) {
+                Some("custom_tool_call") => {
+                    if let Some(name) = item.get("name").and_then(Value::as_str) {
+                        names.insert(name.to_string());
+                    }
                 }
+                Some("custom_tool_call_output") => has_custom_output = true,
+                _ => {}
             }
         }
-        Self { names }
+        Self {
+            names,
+            has_custom_output,
+        }
     }
 
     pub fn is_active(&self) -> bool {
-        !self.names.is_empty()
+        self.has_custom_output || !self.names.is_empty()
+    }
+
+    pub fn has_custom_output(&self) -> bool {
+        self.has_custom_output
+    }
+
+    pub fn names(&self) -> &BTreeSet<String> {
+        &self.names
+    }
+
+    pub fn seed_names(&mut self, names: impl IntoIterator<Item = String>) {
+        for name in names {
+            if !name.is_empty() {
+                self.names.insert(name);
+            }
+        }
     }
 
     pub fn prepare_request<'a>(
@@ -87,9 +112,6 @@ impl CustomToolCompat {
             return None;
         }
         let name = object.get("name").and_then(Value::as_str)?;
-        if !self.names.contains(name) {
-            return None;
-        }
         Some(json!({ "type": "function", "name": name }))
     }
 
