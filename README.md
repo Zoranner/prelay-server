@@ -147,7 +147,7 @@ Compose 固定拉取 `ghcr.io/zoranner/prelay-server:0.8.2`，并以只读方式
 
 唯一的同候选 400 兼容重试是 `item_reference`：只有上游明确返回引用需要 stored responses 时，当前候选才移除本次请求的 `item_reference` 并重试一次。服务端不再包含 Command Code #1185 的 custom 工具兼容 shim，也不翻译 custom 工具、不缓存方言判断；custom 工具在该 Provider 上暂时按上游 `400` 处理。
 
-流式请求只有在流正常结束且完成状态成立后才写入会话粘性和 Provider 观测；上游断流、空流或没有完成状态时，撤销本次会话粘性并短暂休息该 Provider。录制运行时或存储错误只撤销本次粘性，不改写 Provider 健康。
+流式请求只有在流正常结束且完成状态成立后才写入会话粘性和 Provider 观测；上游断流、空流或没有完成状态时，撤销本次会话粘性并短暂休息该 Provider。Chat 以 `[DONE]` 或 `finish_reason` 为完成信号，Responses 以 `response.completed` 为完成信号，图片流以 `image_generation.completed` 为完成信号。录制运行时或存储错误只撤销本次粘性，不改写 Provider 健康。
 
 候选顺序由接入点配置中的供应商排序决定，供应商历史延迟不改变该顺序。同一会话内优先复用上次成功的供应商，避免会话中途切换上游；新会话按候选顺序重新选择。会话标识来自 `session-id`、`x-session-id`、`thread-id` 等请求头；没有会话标识时每次请求都从候选顺序开始。Responses 续接使用 `previous_response_id` 关联的会话作为兜底标识。
 
