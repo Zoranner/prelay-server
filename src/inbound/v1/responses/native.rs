@@ -16,7 +16,7 @@ use crate::{
     },
     domain::stats::ActivityInsert,
     error::AppError,
-    inbound::v1::candidates::StreamSettlement,
+    inbound::v1::candidates::{StreamCompletion, StreamSettlement},
     inbound::v1::responses::image_budget,
     service::{
         recording::{record_stream_with_journal, StreamRecording, StreamRollout, StreamSession},
@@ -191,7 +191,7 @@ pub(super) async fn create_native_response(
             context.model_requested.clone(),
             Some(context.session_key.clone()),
             provider.id.clone(),
-            Some(stream_stats.clone()),
+            StreamCompletion::Stats(stream_stats.clone()),
         );
 
         let stream = rewrite_response_stream(stream, context.response_id.clone());

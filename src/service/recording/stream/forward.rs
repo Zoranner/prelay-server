@@ -84,6 +84,14 @@ impl JournalStreamState {
             .unwrap_or_else(|| self.stats_snapshot().completed)
     }
 
+    /// EOF 前把残留的末尾事件冲出来，否则“完成事件没有尾随空行”会被误判为
+    /// 未完成，结算层也会读到过期的完成状态。
+    fn finish_capture(&mut self) {
+        if let Some(capture) = self.content_capture.as_mut() {
+            capture.finish();
+        }
+    }
+
     fn stats_snapshot(&self) -> StreamStatsSnapshot {
         self.stats
             .as_ref()
@@ -290,6 +298,7 @@ pub(super) async fn forward_journal_stream(
             None => state.stream_next().await,
         };
         let Some(item) = next else {
+            state.finish_capture();
             if drain_deadline.is_some() {
                 let _ = state
                     .finish_failed(

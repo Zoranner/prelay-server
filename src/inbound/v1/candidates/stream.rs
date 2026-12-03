@@ -5,12 +5,38 @@ use futures::{stream, Stream, StreamExt};
 
 use crate::{
     codec::bridge::stream::SharedStreamStats,
+    domain::activity::StreamCompletionSignal,
     service::recording::{
         record_provider_observation_best_effort, RecordedStream, RecordedStreamFailure,
     },
     store::storage::ProtocolAccess,
     AppState,
 };
+
+/// 流完成的唯一事实来源。Chat/Responses 由统计解码器给出，图片流没有统计
+/// 解码器，完成状态只能来自录制层观察到的终止事件。
+pub(crate) enum StreamCompletion {
+    Stats(SharedStreamStats),
+    Signal(StreamCompletionSignal),
+}
+
+impl StreamCompletion {
+    fn completed(&self) -> bool {
+        match self {
+            Self::Stats(stats) => {
+                stats
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .completed
+            }
+            Self::Signal(signal) => signal.observed(),
+        }
+    }
+
+    fn has_stats(&self) -> bool {
+        matches!(self, Self::Stats(_))
+    }
+}
 
 /// 流式响应的生命周期收口。
 ///
@@ -24,7 +50,7 @@ pub(crate) struct StreamSettlement {
     model: String,
     session_key: Option<String>,
     provider_id: String,
-    stats: Option<SharedStreamStats>,
+    completion: StreamCompletion,
 }
 
 impl StreamSettlement {
@@ -34,7 +60,7 @@ impl StreamSettlement {
         model: String,
         session_key: Option<String>,
         provider_id: String,
-        stats: Option<SharedStreamStats>,
+        completion: StreamCompletion,
     ) -> Self {
         Self {
             state,
@@ -42,7 +68,7 @@ impl StreamSettlement {
             model,
             session_key,
             provider_id,
-            stats,
+            completion,
         }
     }
 
@@ -113,11 +139,11 @@ struct SettlementState<S> {
 
 impl StreamSettlement {
     fn completed(&self) -> bool {
-        stream_completed(self.stats.as_ref())
+        self.completion.completed()
     }
 
     fn has_stats(&self) -> bool {
-        self.stats.is_some()
+        self.completion.has_stats()
     }
 
     fn succeed(self) {
@@ -178,17 +204,6 @@ impl StreamSettlement {
     }
 }
 
-fn stream_completed(stats: Option<&SharedStreamStats>) -> bool {
-    stats
-        .map(|stats| {
-            stats
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .completed
-        })
-        .unwrap_or(true)
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StreamEnd {
     Success,
@@ -220,7 +235,12 @@ fn stream_end(
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use crate::codec::bridge::stream::{SharedStreamStats, StreamStatsSnapshot};
+    use crate::{
+        codec::bridge::stream::{SharedStreamStats, StreamStatsSnapshot},
+        domain::activity::StreamCompletionSignal,
+    };
+
+    use super::StreamCompletion;
 
     fn stats(completed: bool) -> SharedStreamStats {
         Arc::new(Mutex::new(StreamStatsSnapshot {
@@ -230,10 +250,14 @@ mod tests {
     }
 
     #[test]
-    fn only_a_completed_stream_counts_as_success() {
-        assert!(super::stream_completed(Some(&stats(true))));
-        assert!(!super::stream_completed(Some(&stats(false))));
-        assert!(super::stream_completed(None));
+    fn only_an_observed_completion_counts_as_success() {
+        assert!(StreamCompletion::Stats(stats(true)).completed());
+        assert!(!StreamCompletion::Stats(stats(false)).completed());
+
+        let signal = StreamCompletionSignal::default();
+        assert!(!StreamCompletion::Signal(signal.clone()).completed());
+        signal.mark_completed();
+        assert!(StreamCompletion::Signal(signal).completed());
     }
 
     #[test]
@@ -252,6 +276,10 @@ mod tests {
         );
         assert_eq!(
             super::stream_end(false, true, false, false, None),
+            super::StreamEnd::UpstreamFailure
+        );
+        assert_eq!(
+            super::stream_end(false, false, true, false, None),
             super::StreamEnd::UpstreamFailure
         );
         assert_eq!(

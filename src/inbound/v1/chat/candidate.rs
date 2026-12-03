@@ -19,7 +19,8 @@ use crate::{
     domain::stats::ActivityInsert,
     error::AppError,
     inbound::v1::{
-        auth::CurrentProtocolAccess, candidates::StreamSettlement,
+        auth::CurrentProtocolAccess,
+        candidates::{StreamCompletion, StreamSettlement},
         endpoint_resolver::ResolvedEndpointProvider,
     },
     service::{
@@ -154,7 +155,7 @@ pub(super) async fn create_chat_completion_with_candidate(
             model.clone(),
             session_key,
             provider.id.clone(),
-            Some(stream_stats.clone()),
+            StreamCompletion::Stats(stream_stats.clone()),
         );
         let log = ActivityInsert {
             protocol_in: "chat_completions".to_string(),

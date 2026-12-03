@@ -215,6 +215,44 @@ pub(super) async fn spawn_interrupted_image_upstream() -> String {
     format!("http://{address}")
 }
 
+/// 正常关闭连接，但始终没有 `image_generation.completed`：用于验证
+/// “干净 EOF 不等于完成”。
+pub(super) async fn spawn_truncated_image_upstream() -> String {
+    async fn handler(Json(payload): Json<Value>) -> axum::response::Response {
+        assert_eq!(payload["model"], "image-upstream");
+        assert_eq!(payload["prompt"], "private prompt");
+        assert_eq!(payload["stream"], true);
+        let stream = futures::stream::unfold(0, |step| async move {
+            match step {
+                0 => Some((
+                    Ok::<_, io::Error>(Bytes::from_static(
+                        b"data: {\"type\":\"image_generation.partial_image\",\"b64_json\":\"aGVs\"}\n\n",
+                    )),
+                    1,
+                )),
+                _ => None,
+            }
+        });
+        (
+            [(header::CONTENT_TYPE, "text/event-stream; charset=utf-8")],
+            Body::from_stream(stream),
+        )
+            .into_response()
+    }
+
+    let app = Router::new().route("/images/generations", post(handler));
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind truncated image upstream");
+    let address = listener.local_addr().expect("image upstream address");
+    tokio::spawn(async move {
+        axum::serve(listener, app)
+            .await
+            .expect("serve truncated image upstream");
+    });
+    format!("http://{address}")
+}
+
 pub(super) async fn spawn_image_relay(state: AppState) -> (String, tokio::task::JoinHandle<()>) {
     let app = Router::new().nest(
         "/v1",

@@ -1,4 +1,10 @@
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
 
 use serde_json::Value;
 
@@ -8,6 +14,25 @@ pub enum RawStreamProtocol {
     ImageGeneration,
 }
 
+/// 流完成信号：录制任务写入观察结果，结算任务读取同一事实。
+///
+/// 图片流没有统计解码器，完成状态只来自录制层；共享同一份信号可以避免
+/// 结算与活动记录对“是否完成”给出不同答案。
+#[derive(Clone, Default)]
+pub struct StreamCompletionSignal {
+    completed: Arc<AtomicBool>,
+}
+
+impl StreamCompletionSignal {
+    pub fn mark_completed(&self) {
+        self.completed.store(true, Ordering::Release);
+    }
+
+    pub fn observed(&self) -> bool {
+        self.completed.load(Ordering::Acquire)
+    }
+}
+
 pub struct RawStreamContentCapture {
     protocol: RawStreamProtocol,
     line_buffer: Vec<u8>,
@@ -15,7 +40,7 @@ pub struct RawStreamContentCapture {
     output_text: String,
     reasoning_text: String,
     tool_calls: BTreeMap<usize, CapturedToolCall>,
-    completed: bool,
+    completion: StreamCompletionSignal,
 }
 
 #[derive(Debug, Default)]
@@ -34,7 +59,7 @@ impl RawStreamContentCapture {
             output_text: String::new(),
             reasoning_text: String::new(),
             tool_calls: BTreeMap::new(),
-            completed: false,
+            completion: StreamCompletionSignal::default(),
         }
     }
 
@@ -65,7 +90,11 @@ impl RawStreamContentCapture {
     }
 
     pub fn is_completed(&self) -> bool {
-        self.completed
+        self.completion.observed()
+    }
+
+    pub fn completion(&self) -> StreamCompletionSignal {
+        self.completion.clone()
     }
 
     pub fn protocol(&self) -> RawStreamProtocol {
@@ -115,7 +144,7 @@ impl RawStreamContentCapture {
         match self.protocol {
             RawStreamProtocol::ChatCompletions => {
                 if data.trim() == "[DONE]" {
-                    self.completed = true;
+                    self.completion.mark_completed();
                     return;
                 }
                 if let Some(text) = value.as_ref().and_then(|value| {
@@ -149,7 +178,7 @@ impl RawStreamContentCapture {
                     .and_then(|value| value.get("type").and_then(Value::as_str))
                     == Some("image_generation.completed")
                 {
-                    self.completed = true;
+                    self.completion.mark_completed();
                 }
             }
         }
@@ -188,6 +217,18 @@ mod tests {
 
         assert_eq!(capture.line_buffer.len(), 256 * 1024);
         assert!(capture.data_lines.is_empty());
+    }
+
+    #[test]
+    fn shares_completion_only_after_a_trailing_event_is_flushed() {
+        let mut capture = RawStreamContentCapture::new(RawStreamProtocol::ImageGeneration);
+        let signal = capture.completion();
+        capture.observe_chunk(b"data: {\"type\":\"image_generation.completed\"}");
+
+        assert!(!signal.observed(), "unflushed events must not count");
+        capture.finish();
+        assert!(signal.observed());
+        assert!(capture.is_completed());
     }
 
     #[test]

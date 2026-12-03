@@ -12,4 +12,4 @@ pub use rollout::{
     ConversationUsage, EventPhase, RolloutStatus, RolloutSummary, SessionContext, TurnContext,
     TurnEndEvent, TurnEvent, WindowEvent,
 };
-pub use stream::{RawStreamContentCapture, RawStreamProtocol};
+pub use stream::{RawStreamContentCapture, RawStreamProtocol, StreamCompletionSignal};

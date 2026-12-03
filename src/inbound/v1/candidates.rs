@@ -7,7 +7,7 @@ pub(crate) use lifecycle::hold_reservation;
 pub(crate) use run::run_endpoint_model_candidates;
 #[cfg(test)]
 pub(super) use run::run_endpoint_model_candidates_with_policy;
-pub(crate) use stream::StreamSettlement;
+pub(crate) use stream::{StreamCompletion, StreamSettlement};
 
 #[cfg(test)]
 mod tests {

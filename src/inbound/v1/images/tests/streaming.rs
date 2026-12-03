@@ -84,6 +84,71 @@ async fn streams_image_events_without_waiting_for_upstream_done() {
 }
 
 #[tokio::test]
+async fn marks_image_stream_failed_when_it_ends_without_a_completed_event() {
+    let upstream = spawn_truncated_image_upstream().await;
+    let state = test_state().await;
+    let provider = test_provider_with_capabilities(
+        "Truncated image provider",
+        "image_only",
+        &upstream,
+        "sk-image",
+        None,
+    )
+    .await
+    .expect("create provider");
+    let auth = create_test_endpoint_auth(
+        &state.storage,
+        &provider,
+        "image-upstream",
+        "image-upstream",
+    )
+    .await;
+    let identity_id = auth.access.0.identity_id.clone();
+    let provider_id = auth.provider_ids[0].clone();
+    let (relay_url, server) = spawn_image_relay(state.clone()).await;
+
+    let response = reqwest::Client::new()
+        .post(format!("{relay_url}/v1/images/generations"))
+        .bearer_auth(&auth.token)
+        .json(&json!({
+            "model": "image-upstream",
+            "prompt": "private prompt",
+            "stream": true,
+            "partial_images": 2
+        }))
+        .send()
+        .await
+        .expect("send truncated image request");
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+
+    let mut body = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        body.extend_from_slice(&chunk.expect("truncated image event bytes"));
+    }
+    assert_eq!(
+        body,
+        b"data: {\"type\":\"image_generation.partial_image\",\"b64_json\":\"aGVs\"}\n\n"
+    );
+
+    let logs = state
+        .storage
+        .list_activities(&identity_id, 10)
+        .await
+        .expect("load truncated stream log");
+    assert_eq!(logs.len(), 1);
+    assert_eq!(logs[0].status, "failed");
+    assert_eq!(logs[0].http_status, Some(502));
+    assert_eq!(logs[0].error_code.as_deref(), Some("stream_error"));
+    assert!(
+        state.failover.resting(&provider_id),
+        "an image stream that ends without a completed event must rest the provider"
+    );
+
+    server.abort();
+}
+
+#[tokio::test]
 async fn marks_image_request_failed_when_upstream_stream_is_interrupted() {
     let upstream = spawn_interrupted_image_upstream().await;
     let state = test_state().await;

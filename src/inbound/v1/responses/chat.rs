@@ -27,7 +27,7 @@ use crate::{
     domain::registry::ProviderConfig,
     domain::stats::ActivityInsert,
     error::AppError,
-    inbound::v1::candidates::StreamSettlement,
+    inbound::v1::candidates::{StreamCompletion, StreamSettlement},
     service::{
         failover::{failure_policy, upstream_status_policy},
         recording::{
@@ -231,7 +231,7 @@ pub(super) async fn create_chat_response(
             model_requested.clone(),
             Some(session_key.clone()),
             provider.id.clone(),
-            Some(stream_stats.clone()),
+            StreamCompletion::Stats(stream_stats.clone()),
         );
         let response_session = request.store.then(|| StreamSession {
             previous_response_id: previous_response_id.clone(),

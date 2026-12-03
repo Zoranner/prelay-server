@@ -124,6 +124,10 @@ impl StreamRecordState {
     }
 
     async fn record_stream_end(&mut self) {
+        // 先把末尾残留事件冲出，完成判定才能看到流里最后一个终止事件。
+        if let Some(content_capture) = self.content_capture.as_mut() {
+            content_capture.finish();
+        }
         if !self.inserted {
             return;
         }

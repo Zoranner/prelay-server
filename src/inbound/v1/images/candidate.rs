@@ -18,7 +18,8 @@ use crate::{
     domain::activity::{RawStreamContentCapture, RawStreamProtocol, SessionContext},
     error::AppError,
     inbound::v1::{
-        auth::CurrentProtocolAccess, candidates::StreamSettlement,
+        auth::CurrentProtocolAccess,
+        candidates::{StreamCompletion, StreamSettlement},
         endpoint_resolver::ResolvedEndpointProvider,
     },
     service::{
@@ -176,6 +177,7 @@ pub(super) async fn create_image_generation_with_candidate(
     let upstream_request_id = upstream_observability(upstream_response.headers(), None).request_id;
 
     if is_streaming {
+        let content_capture = RawStreamContentCapture::new(RawStreamProtocol::ImageGeneration);
         let settlement = StreamSettlement::new(
             state.clone(),
             ProtocolAccess {
@@ -186,7 +188,7 @@ pub(super) async fn create_image_generation_with_candidate(
             model.clone(),
             session_key,
             provider.id.clone(),
-            None,
+            StreamCompletion::Signal(content_capture.completion()),
         );
         let log = image_activity(ImageActivityParams {
             access,
@@ -212,7 +214,7 @@ pub(super) async fn create_image_generation_with_candidate(
             started_at,
             started_at_wall,
             ImageStreamRecording {
-                content_capture: RawStreamContentCapture::new(RawStreamProtocol::ImageGeneration),
+                content_capture,
                 rollout: StreamRollout {
                     request_events: conversation_events_from_image_request(&payload),
                     session: session.clone(),
