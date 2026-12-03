@@ -1,6 +1,8 @@
 # 供应商能力协商与 Responses 输入项预检实施计划
 
-> 状态：已被 `2026-11-29-commandcode-custom-tool-translation.md` 的运行时兼容方案取代。
+> 状态：已撤回。运行时兼容方案（custom 工具翻译与工具名缓存）也已随
+> `6995315` 删除，当前按上游 `400` 处理，详见
+> `docs/reviews/2026-12-03-上游方言兼容与候选故障转移评审.md`。
 > 本文保留为能力交集、客户端能力投影和输入项预检的候选设计，不再作为当前实施计划。
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
@@ -1113,8 +1115,8 @@ git -C prelay-server commit -m "docs: describe provider responses capabilities"
 
 本计划不实现这些内容；不要在本计划的任务里夹带翻译层。
 
-该独立翻译层已按上述范围落地，见
-`docs/superpowers/plans/2026-11-29-commandcode-custom-tool-translation.md`。
+该独立翻译层曾按上述范围落地，随后按已确认的产品边界撤回：服务端不再翻译
+custom 工具、不缓存工具名，custom 工具在该 Provider 上按上游 `400` 处理。
 
 ---
 
