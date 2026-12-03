@@ -1,6 +1,6 @@
 use crate::domain::activity::rollout::{RolloutStatus, RolloutSummary};
-use crate::domain::stats::ActivityInsert;
-use crate::store::storage::RecoveredRollout;
+use crate::domain::stats::{ActivityInsert, StreamActivityUpdate};
+use crate::store::storage::{CompletedStreamMaterialization, RecoveredRollout};
 
 #[tokio::test]
 async fn inserts_and_completes_rollout_index() {
@@ -170,6 +170,7 @@ async fn recovers_interrupted_activity_and_rollout_status_together() {
         .pop()
         .expect("recovered activity");
     assert_eq!(activity.status, "failed");
+    assert_eq!(activity.is_streaming, Some(true));
     assert_eq!(activity.error_code.as_deref(), Some("activity_interrupted"));
     let rollout = storage
         .find_activity_rollout(activity_id)
@@ -241,6 +242,7 @@ async fn applies_a_verified_recovered_rollout_to_both_tables() {
         .expect("recovered activity");
     assert_eq!(activity.status, "success");
     assert_eq!(activity.http_status, Some(200));
+    assert_eq!(activity.is_streaming, Some(true));
     let rollout = storage
         .find_activity_rollout(activity_id)
         .await
@@ -252,6 +254,119 @@ async fn applies_a_verified_recovered_rollout_to_both_tables() {
     assert_eq!(rollout.event_count, 4);
     assert_eq!(rollout.byte_size, 512);
     assert!(rollout.completed_at.is_some());
+}
+
+#[tokio::test]
+async fn completing_stream_activity_preserves_stream_mode() {
+    let storage = crate::test_support::test_storage().await;
+    let identity = storage
+        .register_identity(
+            "completed-stream-mode-machine",
+            "S-completed-stream-mode",
+            &crate::domain::identity::credential::generate_credential(),
+        )
+        .await
+        .expect("register identity");
+    let activity_id = "completed-stream-mode-activity";
+    let mut activity = test_activity();
+    activity.status = "streaming".to_string();
+    activity.is_streaming = true;
+
+    storage
+        .start_stream_activity_with_rollout(
+            &identity.identity_id,
+            activity_id,
+            activity,
+            rollout_summary(activity_id, RolloutStatus::Writing),
+        )
+        .await
+        .expect("start stream activity");
+    storage
+        .complete_stream_activity_with_rollout_at(CompletedStreamMaterialization {
+            identity_id: identity.identity_id.clone(),
+            activity_id: activity_id.to_string(),
+            activity: completed_stream_update(),
+            activity_snapshot: None,
+            rollout: rollout_summary(activity_id, RolloutStatus::Completed),
+            rollout_created_at: "2026-12-03T10:00:00.000+08:00".to_string(),
+            completed_at: "2026-12-03T10:00:01.000+08:00".to_string(),
+        })
+        .await
+        .expect("complete stream activity");
+
+    let activity = storage
+        .list_activities(&identity.identity_id, 1)
+        .await
+        .expect("load completed activity")
+        .pop()
+        .expect("completed activity");
+    assert_eq!(activity.status, "success");
+    assert_eq!(activity.is_streaming, Some(true));
+}
+
+#[tokio::test]
+async fn completing_missing_stream_activity_from_snapshot_preserves_stream_mode() {
+    let storage = crate::test_support::test_storage().await;
+    let identity = storage
+        .register_identity(
+            "snapshot-stream-mode-machine",
+            "S-snapshot-stream-mode",
+            &crate::domain::identity::credential::generate_credential(),
+        )
+        .await
+        .expect("register identity");
+    let activity_id = "snapshot-stream-mode-activity";
+    let mut snapshot = test_activity();
+    snapshot.status = "streaming".to_string();
+    snapshot.is_streaming = true;
+
+    storage
+        .complete_stream_activity_with_rollout_at(CompletedStreamMaterialization {
+            identity_id: identity.identity_id.clone(),
+            activity_id: activity_id.to_string(),
+            activity: completed_stream_update(),
+            activity_snapshot: Some(snapshot),
+            rollout: rollout_summary(activity_id, RolloutStatus::Completed),
+            rollout_created_at: "2026-12-03T10:00:00.000+08:00".to_string(),
+            completed_at: "2026-12-03T10:00:01.000+08:00".to_string(),
+        })
+        .await
+        .expect("complete missing stream activity");
+
+    let activity = storage
+        .list_activities(&identity.identity_id, 1)
+        .await
+        .expect("load reconstructed activity")
+        .pop()
+        .expect("reconstructed activity");
+    assert_eq!(activity.status, "success");
+    assert_eq!(activity.is_streaming, Some(true));
+}
+
+fn completed_stream_update() -> StreamActivityUpdate {
+    StreamActivityUpdate {
+        status: "success".to_string(),
+        http_status: 200,
+        input_tokens: Some(10),
+        output_tokens: Some(2),
+        ..Default::default()
+    }
+}
+
+fn rollout_summary(activity_id: &str, status: RolloutStatus) -> RolloutSummary {
+    RolloutSummary {
+        activity_id: activity_id.to_string(),
+        thread_id: "thread-stream-mode".to_string(),
+        window_id: None,
+        generation: 0,
+        relative_path: "identity/thread-stream-mode.jsonl".to_string(),
+        status,
+        start_line: 1,
+        end_line: 2,
+        event_count: 2,
+        byte_size: 128,
+        sha256: "f".repeat(64),
+    }
 }
 
 fn test_activity() -> ActivityInsert {

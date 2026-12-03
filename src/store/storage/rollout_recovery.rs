@@ -97,7 +97,6 @@ impl Storage {
         } else {
             "failed".to_string()
         });
-        active.is_streaming = Set(Some(false));
         if update.http_status.is_some() || update.status == RolloutStatus::Partial {
             active.http_status = Set(update.http_status);
         }

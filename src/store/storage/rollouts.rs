@@ -91,7 +91,6 @@ impl Storage {
             Some(row) => {
                 let mut active: activities::ActiveModel = row.into();
                 apply_stream_update(&mut active, activity);
-                active.is_streaming = Set(Some(false));
                 active.update(&transaction).await?;
             }
             None => {
@@ -105,7 +104,6 @@ impl Storage {
                     rollout_created_at.clone(),
                 );
                 apply_stream_update(&mut active, activity);
-                active.is_streaming = Set(Some(false));
                 active.insert(&transaction).await?;
             }
         }
