@@ -39,6 +39,11 @@ pub(super) fn upstream_error_details(error: &AppError) -> (&'static str, StatusC
             StatusCode::BAD_GATEWAY,
             message.clone(),
         ),
+        AppError::RequestTimeout { message } => (
+            ActivityErrorCode::UPSTREAM_RESPONSE_HEAD_TIMEOUT,
+            StatusCode::GATEWAY_TIMEOUT,
+            message.clone(),
+        ),
         _ => (
             ActivityErrorCode::UPSTREAM_ERROR,
             StatusCode::BAD_GATEWAY,
@@ -73,6 +78,16 @@ pub(super) async fn record_upstream_failure(
         request_events,
     } = failure;
     let latency_ms = context.started_at.elapsed().as_millis() as i64;
+    tracing::warn!(
+        provider_id = %provider.id,
+        provider_type = %provider.provider_type,
+        model_upstream,
+        protocol_upstream,
+        http_status = status.as_u16(),
+        error_code,
+        is_streaming = context.is_streaming,
+        "upstream attempt failed"
+    );
     let activity = ActivityInsert {
         protocol_in: "responses".to_string(),
         protocol_out: "responses".to_string(),

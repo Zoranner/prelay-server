@@ -8,7 +8,6 @@ mod verify;
 use axum::body::Bytes;
 use futures::Stream;
 
-use crate::codec::providers::responses::CustomToolCompat;
 use crate::error::AppError;
 
 pub(crate) use encode::responses::responses_completed_sse_with_usage;
@@ -57,7 +56,6 @@ pub(crate) async fn chat_sse_response_to_responses_sse_with_stats(
 
 pub(crate) async fn native_responses_sse_with_stats(
     mut response: reqwest::Response,
-    custom_tools: Option<CustomToolCompat>,
 ) -> Result<
     (
         impl Stream<Item = Result<Bytes, std::io::Error>>,
@@ -69,7 +67,7 @@ pub(crate) async fn native_responses_sse_with_stats(
     Ok(map_response_stream_with_stats_and_head(
         response,
         head,
-        NativeResponsesSseStatsDecoder::default().with_custom_tools(custom_tools),
+        NativeResponsesSseStatsDecoder::default(),
     ))
 }
 

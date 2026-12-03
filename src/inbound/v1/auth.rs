@@ -19,6 +19,19 @@ pub struct CurrentProtocolAccess {
 }
 
 impl CurrentProtocolAccess {
+    /// 请求级会话标识：优先 thread，其次 session，最后使用会话回退值。
+    pub fn session_key(&self, fallback: &str) -> String {
+        self.thread_id
+            .clone()
+            .or_else(|| self.session_id.clone())
+            .unwrap_or_else(|| fallback.to_string())
+    }
+
+    /// Chat/图片没有 conversation_id 回退；没有显式会话头时不建立粘性。
+    pub fn optional_session_key(&self) -> Option<String> {
+        self.thread_id.clone().or_else(|| self.session_id.clone())
+    }
+
     pub fn session_context(&self, fallback_thread_id: &str) -> SessionContext {
         let fallback_thread_id = if is_safe_session_segment(fallback_thread_id) {
             fallback_thread_id.to_string()

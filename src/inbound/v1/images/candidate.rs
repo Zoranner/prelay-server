@@ -17,11 +17,16 @@ use crate::{
     },
     domain::activity::{RawStreamContentCapture, RawStreamProtocol, SessionContext},
     error::AppError,
-    inbound::v1::{auth::CurrentProtocolAccess, endpoint_resolver::ResolvedEndpointProvider},
+    inbound::v1::{
+        auth::CurrentProtocolAccess, candidates::StreamSettlement,
+        endpoint_resolver::ResolvedEndpointProvider,
+    },
     service::{
+        failover::{failure_policy, upstream_status_policy},
         recording::{record_image_stream_with_journal, ImageStreamRecording, StreamRollout},
         upstream_errors::upstream_observability,
     },
+    store::storage::ProtocolAccess,
     AppState,
 };
 
@@ -32,6 +37,7 @@ pub(super) struct ImageCandidateRequest {
     pub(super) session_id: String,
     pub(super) session: SessionContext,
     pub(super) model: String,
+    pub(super) session_key: Option<String>,
     pub(super) is_streaming: bool,
     pub(super) started_at: std::time::Instant,
     pub(super) started_at_wall: chrono::DateTime<chrono::Utc>,
@@ -48,6 +54,7 @@ pub(super) async fn create_image_generation_with_candidate(
         session_id,
         session,
         model,
+        session_key,
         is_streaming,
         started_at,
         started_at_wall,
@@ -73,8 +80,10 @@ pub(super) async fn create_image_generation_with_candidate(
         },
     )
     .json(&payload);
-    let mut upstream_response = match crate::outbound::client::send_with_timeout(
+    let mut upstream_response = match crate::outbound::client::send_with_retry(
         crate::outbound::client::policy(),
+        |error| failure_policy(error).retry_same_candidate,
+        |status| upstream_status_policy(status).retry_same_candidate,
         upstream_request,
     )
     .await
@@ -167,6 +176,18 @@ pub(super) async fn create_image_generation_with_candidate(
     let upstream_request_id = upstream_observability(upstream_response.headers(), None).request_id;
 
     if is_streaming {
+        let settlement = StreamSettlement::new(
+            state.clone(),
+            ProtocolAccess {
+                identity_id: access.identity_id.clone(),
+                endpoint_id: access.endpoint_id.clone(),
+                endpoint_name: access.endpoint_name.clone(),
+            },
+            model.clone(),
+            session_key,
+            provider.id.clone(),
+            None,
+        );
         let log = image_activity(ImageActivityParams {
             access,
             provider: &provider,
@@ -183,26 +204,23 @@ pub(super) async fn create_image_generation_with_candidate(
         });
         let head = verify_upstream_sse_head(&mut upstream_response).await?;
         let stream = upstream_bytes_stream(upstream_response, head).map_err(std::io::Error::other);
-        let body = Body::from_stream(with_sse_keepalive(
-            record_image_stream_with_journal(
-                state,
-                access.identity_id.clone(),
-                stream,
-                log,
-                started_at,
-                started_at_wall,
-                ImageStreamRecording {
-                    content_capture: RawStreamContentCapture::new(
-                        RawStreamProtocol::ImageGeneration,
-                    ),
-                    rollout: StreamRollout {
-                        request_events: conversation_events_from_image_request(&payload),
-                        session: session.clone(),
-                    },
+        let recorded = record_image_stream_with_journal(
+            state,
+            access.identity_id.clone(),
+            stream,
+            log,
+            started_at,
+            started_at_wall,
+            ImageStreamRecording {
+                content_capture: RawStreamContentCapture::new(RawStreamProtocol::ImageGeneration),
+                rollout: StreamRollout {
+                    request_events: conversation_events_from_image_request(&payload),
+                    session: session.clone(),
                 },
-            )
-            .await?,
-        ));
+            },
+        )
+        .await?;
+        let body = Body::from_stream(with_sse_keepalive(settlement.wrap(recorded)));
         return Ok(upstream_response_with_body(
             upstream_status,
             content_type,

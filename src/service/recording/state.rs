@@ -28,7 +28,10 @@ use super::{
 mod forwarding;
 mod session;
 
-pub(super) use forwarding::{prepare_stream_with_log_id, RecordedStream};
+pub use forwarding::RecordedStream;
+pub(crate) use forwarding::{
+    prepare_stream_with_log_id, RecordedStreamFailure, RecordedStreamFailureState,
+};
 use session::save_stream_state_if_ready;
 
 struct StreamRecordState {

@@ -18,6 +18,11 @@ pub enum AppError {
     UpstreamInvalidResponse {
         message: String,
     },
+    /// The request-level dispatch budget expired before a candidate succeeded.
+    /// This is not a Provider health signal and must not trigger failover.
+    RequestTimeout {
+        message: String,
+    },
     Protocol {
         code: ProtocolErrorCode,
         message: String,
@@ -96,24 +101,6 @@ impl AppError {
             param: Some("previous_response_id"),
             message: "Previous response not found".to_string(),
         }
-    }
-
-    pub fn is_retryable_upstream(&self) -> bool {
-        match self {
-            Self::Upstream { status: None, .. } => true,
-            Self::Upstream {
-                status: Some(status),
-                ..
-            } => matches!(status.as_u16(), 408 | 429 | 500..=599),
-            _ => false,
-        }
-    }
-
-    pub fn is_failoverable_upstream(&self) -> bool {
-        matches!(
-            self,
-            Self::Upstream { .. } | Self::UpstreamInvalidResponse { .. }
-        )
     }
 }
 

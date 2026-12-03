@@ -27,14 +27,19 @@ use crate::{
     domain::registry::ProviderConfig,
     domain::stats::ActivityInsert,
     error::AppError,
+    inbound::v1::candidates::StreamSettlement,
     service::{
+        failover::{failure_policy, upstream_status_policy},
         recording::{
             record_completed_turn, record_stream_with_journal, CompletedTurnRecord,
             StreamRecording, StreamRollout, StreamSession,
         },
         upstream_errors::upstream_failure_message,
     },
-    store::{recording_journal::ResponseStateRecord, storage::ResponseStateInsert},
+    store::{
+        recording_journal::ResponseStateRecord,
+        storage::{ProtocolAccess, ResponseStateInsert},
+    },
     AppState,
 };
 
@@ -70,6 +75,7 @@ pub(super) async fn create_chat_response(
         model_requested,
         is_streaming,
         conversation_id,
+        session_key,
         session_id,
         session,
         started_at,
@@ -83,6 +89,7 @@ pub(super) async fn create_chat_response(
         model_requested: model_requested.clone(),
         is_streaming,
         conversation_id: conversation_id.clone(),
+        session_key: session_key.clone(),
         session_id: session_id.clone(),
         session: session.clone(),
         started_at,
@@ -106,8 +113,10 @@ pub(super) async fn create_chat_response(
         },
     )
     .json(&encode_chat_request(&request));
-    let upstream_response = match crate::outbound::client::send_with_timeout(
+    let upstream_response = match crate::outbound::client::send_with_retry(
         crate::outbound::client::policy(),
+        |error| failure_policy(error).retry_same_candidate,
+        |status| upstream_status_policy(status).retry_same_candidate,
         request_builder,
     )
     .await
@@ -212,6 +221,18 @@ pub(super) async fn create_chat_response(
                 return Err(error);
             }
         };
+        let settlement = StreamSettlement::new(
+            state.clone(),
+            ProtocolAccess {
+                identity_id: identity_id.clone(),
+                endpoint_id: endpoint_id.clone(),
+                endpoint_name: endpoint_name.clone(),
+            },
+            model_requested.clone(),
+            Some(session_key.clone()),
+            provider.id.clone(),
+            Some(stream_stats.clone()),
+        );
         let response_session = request.store.then(|| StreamSession {
             previous_response_id: previous_response_id.clone(),
             conversation_id: conversation_id.clone(),
@@ -246,25 +267,24 @@ pub(super) async fn create_chat_response(
             tool_call_count: None,
             upstream_request_id: None,
         };
-        let body = Body::from_stream(with_sse_keepalive(
-            record_stream_with_journal(
-                state,
-                identity_id.clone(),
-                stream,
-                log,
-                started_at,
-                started_at_wall,
-                StreamRecording {
-                    stats: stream_stats,
-                    rollout: StreamRollout {
-                        request_events: request_events.clone(),
-                        session: session.clone(),
-                    },
-                    session: response_session,
+        let recorded = record_stream_with_journal(
+            state,
+            identity_id.clone(),
+            stream,
+            log,
+            started_at,
+            started_at_wall,
+            StreamRecording {
+                stats: stream_stats,
+                rollout: StreamRollout {
+                    request_events: request_events.clone(),
+                    session: session.clone(),
                 },
-            )
-            .await?,
-        ));
+                session: response_session,
+            },
+        )
+        .await?;
+        let body = Body::from_stream(with_sse_keepalive(settlement.wrap(recorded)));
         return Ok((
             [(header::CONTENT_TYPE, "text/event-stream; charset=utf-8")],
             body,

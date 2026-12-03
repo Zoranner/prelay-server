@@ -38,10 +38,7 @@ pub(super) async fn create_image_generation(
         .get("stream")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let session_key = access
-        .thread_id
-        .clone()
-        .or_else(|| access.session_id.clone());
+    let session_key = access.optional_session_key();
     let session_id = access
         .session_id
         .clone()
@@ -51,6 +48,7 @@ pub(super) async fn create_image_generation(
         session_id,
         session,
         model: model.clone(),
+        session_key: session_key.clone(),
         is_streaming,
         started_at,
         started_at_wall,
@@ -93,22 +91,24 @@ pub(super) async fn create_image_generation(
         },
     )
     .await?;
-    if let Some(session_key) = session_key.as_deref() {
-        state
-            .session_routes
-            .remember(&access.endpoint_id, &model, session_key, &provider_id);
+    if !is_streaming {
+        if let Some(session_key) = session_key.as_deref() {
+            state
+                .session_routes
+                .remember(&access.endpoint_id, &model, session_key, &provider_id);
+        }
+        record_provider_observation_best_effort(
+            &state,
+            &ProtocolAccess {
+                identity_id: access.identity_id.clone(),
+                endpoint_id: access.endpoint_id.clone(),
+                endpoint_name: access.endpoint_name.clone(),
+            },
+            &model,
+            &provider_id,
+        )
+        .await;
     }
-    record_provider_observation_best_effort(
-        &state,
-        &ProtocolAccess {
-            identity_id: access.identity_id.clone(),
-            endpoint_id: access.endpoint_id.clone(),
-            endpoint_name: access.endpoint_name.clone(),
-        },
-        &model,
-        &provider_id,
-    )
-    .await;
     Ok(hold_reservation(
         response,
         reservation,

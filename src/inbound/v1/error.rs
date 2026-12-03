@@ -174,6 +174,11 @@ impl From<AppError> for V1Error {
                 V1ErrorCode::UpstreamInvalidResponse,
                 message,
             ),
+            AppError::RequestTimeout { message } => Self::upstream(
+                StatusCode::GATEWAY_TIMEOUT,
+                V1ErrorCode::UpstreamStatus,
+                message,
+            ),
             AppError::Protocol { code, message } => Self::from_protocol(code, message),
             AppError::RecordingUnavailable(_) => Self::new(
                 StatusCode::SERVICE_UNAVAILABLE,

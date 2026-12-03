@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::{io, time::Instant};
 
 use bytes::Bytes;
 use futures::Stream;
@@ -91,7 +91,7 @@ where
                 error_code = error.code().as_str(),
                 "failed to start best-effort rollout recording"
             );
-            return Box::pin(stream);
+            return RecordedStream::local_error(io::Error::other("recording service unavailable"));
         }
     };
     match prepare_stream_with_log_id(
@@ -118,7 +118,7 @@ where
                 error_code = error.code().as_str(),
                 "failed to start best-effort stream recording"
             );
-            Box::pin(futures::stream::empty())
+            RecordedStream::local_error(io::Error::other("recording service unavailable"))
         }
     }
 }

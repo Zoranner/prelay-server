@@ -120,9 +120,7 @@ impl ByteStreamDecoder for ChatSseStatsDecoder {
             self.process_line(&line);
         }
         self.flush_event();
-        if !self.completed {
-            self.complete();
-        }
+        // EOF alone is not completion; [DONE] or a finish_reason sets it.
         Vec::new()
     }
 
@@ -163,5 +161,24 @@ data: [DONE]
         assert_eq!(snapshot.cache_read_tokens, Some(1));
         assert_eq!(snapshot.cache_write_tokens, Some(2));
         assert!(snapshot.completed);
+    }
+
+    #[test]
+    fn does_not_complete_when_eof_arrives_without_a_terminal_event() {
+        let stats = Arc::new(Mutex::new(StreamStatsSnapshot::default()));
+        let mut decoder = ChatSseStatsDecoder::default();
+        ByteStreamDecoder::set_stats(&mut decoder, stats.clone());
+
+        ByteStreamDecoder::push_chunk(
+            &mut decoder,
+            br#"data: {"choices":[{"delta":{"content":"partial"}}]}
+
+"#,
+        );
+        ByteStreamDecoder::finish(&mut decoder);
+
+        let snapshot = stats.lock().expect("stream stats").clone();
+        assert!(!snapshot.completed);
+        assert_eq!(snapshot.output_text, "partial");
     }
 }

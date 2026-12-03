@@ -2,30 +2,157 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use axum::http::StatusCode;
+
 use crate::error::AppError;
 
 /// 连续失败后的冷却上限：十分钟。
 const MAX_REST: Duration = Duration::from_secs(600);
 
-/// 该失败应让供应商冷却的基础时长；返回 None 表示失败不能归因于供应商
-/// （例如请求内容或模型名问题），不做冷却。
-pub(crate) fn rest_base(error: &AppError) -> Option<Duration> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FailureClass {
+    /// 连接失败、超时、限流或上游 5xx；可以换候选并短暂休息。
+    Transport,
+    /// 请求形态或方言不被该候选接受；可以换候选，但不能归因于 Provider 健康。
+    CandidateRejected,
+    /// 候选凭据或权限无效；可以换候选并休息。
+    CandidateAuth,
+    /// 候选余额或套餐额度不足；可以换候选并休息。
+    CandidateQuota,
+    /// 候选的模型或路由不存在；可以换候选，但不休息。
+    CandidateRoute,
+    /// 上游返回了无法解析的成功响应。
+    InvalidResponse,
+    /// 当前身份在共享额度窗口内已耗尽；只影响该身份的候选决策。
+    SharedQuota,
+    /// 本地校验、录制或基础设施错误；不能转成 Provider 健康问题。
+    Local,
+}
+
+impl FailureClass {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Transport => "transport",
+            Self::CandidateRejected => "candidate_rejected",
+            Self::CandidateAuth => "candidate_auth",
+            Self::CandidateQuota => "candidate_quota",
+            Self::CandidateRoute => "candidate_route",
+            Self::InvalidResponse => "invalid_response",
+            Self::SharedQuota => "shared_quota",
+            Self::Local => "local",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FailurePolicy {
+    /// Whether another request may be made to the same candidate after the
+    /// backoff. Dialect and request-shape failures must not be replayed here.
+    pub(crate) retry_same_candidate: bool,
+    pub(crate) failover: bool,
+    pub(crate) rest: Option<Duration>,
+    pub(crate) class: FailureClass,
+}
+
+/// 尝试失败后的唯一策略入口。候选循环不再自行判断某个错误是否可转移，
+/// 也不再把请求形态、额度或基础设施错误写成 Provider 健康状态。
+pub(crate) fn failure_policy(error: &AppError) -> FailurePolicy {
     match error {
         // 连接失败、连接超时或读取超时：无法建立到上游的可靠连接。
-        AppError::Upstream { status: None, .. } => Some(Duration::from_secs(60)),
+        AppError::Upstream { status: None, .. } => FailurePolicy {
+            retry_same_candidate: true,
+            failover: true,
+            rest: Some(Duration::from_secs(60)),
+            class: FailureClass::Transport,
+        },
         AppError::Upstream {
             status: Some(status),
             ..
-        } => match status.as_u16() {
-            // 凭据无效、欠费或权限问题：冷却更久，避免每个请求都白撞。
-            401..=403 => Some(Duration::from_secs(300)),
-            // 限流、请求超时与上游故障：短暂冷却后重试。
-            408 | 429 | 500..=599 => Some(Duration::from_secs(60)),
-            _ => None,
-        },
+        } => upstream_status_policy(*status),
         // 上游返回了无法解析的响应（例如网页或空体）：按上游故障冷却。
-        AppError::UpstreamInvalidResponse { .. } => Some(Duration::from_secs(60)),
-        _ => None,
+        AppError::UpstreamInvalidResponse { .. } => FailurePolicy {
+            retry_same_candidate: false,
+            failover: true,
+            rest: Some(Duration::from_secs(60)),
+            class: FailureClass::InvalidResponse,
+        },
+        _ => FailurePolicy {
+            retry_same_candidate: false,
+            failover: false,
+            rest: None,
+            class: FailureClass::Local,
+        },
+    }
+}
+
+pub(crate) fn upstream_status_policy(status: StatusCode) -> FailurePolicy {
+    match status.as_u16() {
+        // 请求形态或方言被该候选拒绝：可以继续尝试其他候选，但不休息。
+        400 | 422 => FailurePolicy {
+            retry_same_candidate: false,
+            failover: true,
+            rest: None,
+            class: FailureClass::CandidateRejected,
+        },
+        // 凭据无效、欠费或权限问题：冷却更久，避免每个请求都白撞。
+        401..=403 => FailurePolicy {
+            retry_same_candidate: false,
+            failover: true,
+            rest: Some(Duration::from_secs(300)),
+            class: if status.as_u16() == 402 {
+                FailureClass::CandidateQuota
+            } else {
+                FailureClass::CandidateAuth
+            },
+        },
+        // 模型或路由不存在：可能是接入点映射短暂失配，换候选但不休息。
+        404 => FailurePolicy {
+            retry_same_candidate: false,
+            failover: true,
+            rest: None,
+            class: FailureClass::CandidateRoute,
+        },
+        // 限流、请求超时与上游故障：短暂冷却后重试。
+        408 | 429 | 500..=599 => FailurePolicy {
+            retry_same_candidate: true,
+            failover: true,
+            rest: Some(Duration::from_secs(60)),
+            class: FailureClass::Transport,
+        },
+        // 其余 4xx 仍是该候选拒绝当前请求，不归因于 Provider 健康。
+        400..=499 => FailurePolicy {
+            retry_same_candidate: false,
+            failover: true,
+            rest: None,
+            class: FailureClass::CandidateRejected,
+        },
+        _ => FailurePolicy {
+            retry_same_candidate: false,
+            failover: false,
+            rest: None,
+            class: FailureClass::Local,
+        },
+    }
+}
+
+/// 额度预留失败的策略。共享额度耗尽只影响当前身份，不能把 Provider 写进
+/// 全局休息表；数据库、录制或本地校验错误必须直接终止。
+pub(crate) fn reservation_policy(error: &AppError) -> FailurePolicy {
+    match error {
+        AppError::OpenAi { status, .. } if *status == StatusCode::TOO_MANY_REQUESTS => {
+            FailurePolicy {
+                retry_same_candidate: false,
+                failover: true,
+                rest: None,
+                class: FailureClass::SharedQuota,
+            }
+        }
+        _ => FailurePolicy {
+            retry_same_candidate: false,
+            failover: false,
+            rest: None,
+            class: FailureClass::Local,
+        },
     }
 }
 
@@ -94,7 +221,7 @@ impl FailoverRegistry {
 
 #[cfg(test)]
 mod tests {
-    use super::{rest_base, FailoverRegistry, MAX_REST};
+    use super::{failure_policy, reservation_policy, FailoverRegistry, FailureClass, MAX_REST};
     use crate::error::AppError;
     use axum::http::StatusCode;
     use std::time::Duration;
@@ -107,37 +234,87 @@ mod tests {
     }
 
     #[test]
-    fn rest_base_covers_failure_kinds() {
-        assert_eq!(rest_base(&upstream(None)), Some(Duration::from_secs(60)));
-        assert_eq!(
-            rest_base(&upstream(Some(502))),
-            Some(Duration::from_secs(60))
-        );
-        assert_eq!(
-            rest_base(&upstream(Some(429))),
-            Some(Duration::from_secs(60))
-        );
-        assert_eq!(
-            rest_base(&upstream(Some(401))),
-            Some(Duration::from_secs(300))
-        );
-        assert_eq!(
-            rest_base(&upstream(Some(402))),
-            Some(Duration::from_secs(300))
-        );
-        assert_eq!(
-            rest_base(&upstream(Some(403))),
-            Some(Duration::from_secs(300))
-        );
-        assert_eq!(rest_base(&upstream(Some(400))), None);
-        assert_eq!(rest_base(&upstream(Some(404))), None);
-        assert_eq!(
-            rest_base(&AppError::UpstreamInvalidResponse {
-                message: String::new()
-            }),
-            Some(Duration::from_secs(60))
-        );
-        assert_eq!(rest_base(&AppError::BadRequest(String::new())), None);
+    fn failure_policy_covers_failure_kinds() {
+        let transport = failure_policy(&upstream(None));
+        assert!(transport.retry_same_candidate);
+        assert!(transport.failover);
+        assert_eq!(transport.rest, Some(Duration::from_secs(60)));
+        assert_eq!(transport.class, FailureClass::Transport);
+
+        let server = failure_policy(&upstream(Some(502)));
+        assert!(server.retry_same_candidate);
+        assert!(server.failover);
+        assert_eq!(server.rest, Some(Duration::from_secs(60)));
+        assert_eq!(server.class, FailureClass::Transport);
+
+        let rate_limit = failure_policy(&upstream(Some(429)));
+        assert!(rate_limit.retry_same_candidate);
+        assert!(rate_limit.failover);
+        assert_eq!(rate_limit.rest, Some(Duration::from_secs(60)));
+        assert_eq!(rate_limit.class, FailureClass::Transport);
+
+        for status in [401, 403] {
+            let auth = failure_policy(&upstream(Some(status)));
+            assert!(!auth.retry_same_candidate);
+            assert!(auth.failover);
+            assert_eq!(auth.rest, Some(Duration::from_secs(300)));
+            assert_eq!(auth.class, FailureClass::CandidateAuth);
+        }
+
+        let quota = failure_policy(&upstream(Some(402)));
+        assert!(!quota.retry_same_candidate);
+        assert!(quota.failover);
+        assert_eq!(quota.rest, Some(Duration::from_secs(300)));
+        assert_eq!(quota.class, FailureClass::CandidateQuota);
+
+        for status in [400, 422, 405] {
+            let rejected = failure_policy(&upstream(Some(status)));
+            assert!(!rejected.retry_same_candidate);
+            assert!(rejected.failover);
+            assert_eq!(rejected.rest, None);
+            assert_eq!(rejected.class, FailureClass::CandidateRejected);
+        }
+
+        let route = failure_policy(&upstream(Some(404)));
+        assert!(!route.retry_same_candidate);
+        assert!(route.failover);
+        assert_eq!(route.rest, None);
+        assert_eq!(route.class, FailureClass::CandidateRoute);
+
+        let invalid = failure_policy(&AppError::UpstreamInvalidResponse {
+            message: String::new(),
+        });
+        assert!(!invalid.retry_same_candidate);
+        assert!(invalid.failover);
+        assert_eq!(invalid.rest, Some(Duration::from_secs(60)));
+        assert_eq!(invalid.class, FailureClass::InvalidResponse);
+
+        let local = failure_policy(&AppError::BadRequest(String::new()));
+        assert!(!local.retry_same_candidate);
+        assert!(!local.failover);
+        assert_eq!(local.rest, None);
+        assert_eq!(local.class, FailureClass::Local);
+    }
+
+    #[test]
+    fn reservation_policy_separates_quota_from_local_failures() {
+        let quota = reservation_policy(&AppError::OpenAi {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            error_type: "insufficient_quota",
+            code: "shared_quota_exhausted",
+            param: None,
+            message: "shared quota exhausted".to_string(),
+        });
+        assert!(!quota.retry_same_candidate);
+        assert!(quota.failover);
+        assert_eq!(quota.rest, None);
+        assert_eq!(quota.class, FailureClass::SharedQuota);
+
+        let local = reservation_policy(&AppError::Internal(anyhow::anyhow!("database down")));
+        assert!(!local.retry_same_candidate);
+        assert!(!local.failover);
+        assert_eq!(local.rest, None);
+        assert_eq!(local.class, FailureClass::Local);
     }
 
     #[test]

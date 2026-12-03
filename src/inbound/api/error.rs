@@ -140,6 +140,14 @@ impl From<AppError> for ApiError {
                 ),
             )
             .with_status(Some(StatusCode::BAD_GATEWAY)),
+            AppError::RequestTimeout { message } => Self::new(
+                ProtocolErrorCode::ProviderUpstreamUnavailable,
+                normalize_management_message(
+                    ProtocolErrorCode::ProviderUpstreamUnavailable,
+                    message,
+                ),
+            )
+            .with_status(Some(StatusCode::GATEWAY_TIMEOUT)),
             AppError::RecordingUnavailable(_) => Self::new(
                 ProtocolErrorCode::ServiceUnavailable,
                 "Recording service unavailable".to_string(),

@@ -1,11 +1,12 @@
 use axum::http::StatusCode;
 use prelay_protocol::V1ErrorCode;
 
-use crate::error::AppError;
+use crate::{error::AppError, service::failover::FailureClass};
 
 pub(super) struct CandidateFailure {
     pub(super) provider_id: String,
     pub(super) provider_name: String,
+    pub(super) class: FailureClass,
     pub(super) error: AppError,
 }
 
@@ -34,7 +35,7 @@ pub(super) fn aggregate_candidate_failures(
             index + 1,
             failure.provider_name,
             short_provider_id(&failure.provider_id),
-            summarize_candidate_error(&failure.error),
+            summarize_candidate_error(&failure.error, failure.class),
         ));
     }
     AppError::OpenAi {
@@ -50,7 +51,7 @@ fn short_provider_id(provider_id: &str) -> &str {
     provider_id.get(..8).unwrap_or(provider_id)
 }
 
-fn summarize_candidate_error(error: &AppError) -> String {
+fn summarize_candidate_error(error: &AppError, class: FailureClass) -> String {
     let (status, code, message) = match error {
         AppError::Upstream { status, message } => (
             status.unwrap_or(StatusCode::BAD_GATEWAY),
@@ -60,6 +61,11 @@ fn summarize_candidate_error(error: &AppError) -> String {
         AppError::UpstreamInvalidResponse { message } => (
             StatusCode::BAD_GATEWAY,
             "upstream_invalid_response",
+            message.clone(),
+        ),
+        AppError::RequestTimeout { message } => (
+            StatusCode::GATEWAY_TIMEOUT,
+            "upstream_status",
             message.clone(),
         ),
         AppError::OpenAi {
@@ -101,11 +107,12 @@ fn summarize_candidate_error(error: &AppError) -> String {
         ),
     };
     format!(
-        "{} {} [{}] - {}",
+        "{} {} [{}] - {}; class={}",
         status.as_u16(),
         status.canonical_reason().unwrap_or("Upstream Error"),
         code,
-        limit_summary(&message, 320)
+        limit_summary(&message, 320),
+        class.label(),
     )
 }
 

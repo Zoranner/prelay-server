@@ -256,7 +256,9 @@ impl ByteStreamDecoder for ChatToResponsesSseDecoder {
             output.extend(self.process_line(&line));
             output.extend(self.flush_event());
         }
-        if !self.completed {
+        // Accept finish_reason for providers that omit [DONE], but never
+        // synthesize a completion from a bare EOF.
+        if !self.completed && self.finish_reason.is_some() {
             self.completed = true;
             output.extend(self.finish_response());
         }
@@ -297,27 +299,15 @@ mod tests {
         let mut decoder = ChatToResponsesSseDecoder::default();
 
         assert!(decoder
-            .push_chunk(b"data: {\"choices\":[{\"delta\":{\"content\":\"hel\"}}]}")
+            .push_chunk(
+                b"data: {\"choices\":[{\"delta\":{\"content\":\"hel\"},\"finish_reason\":\"stop\"}]}"
+            )
             .is_empty());
         let chunks = decoder.finish();
 
         assert_eq!(chunks.len(), 2);
         assert_eq!(chunks[0], responses_text_delta_sse("hel"));
         assert_eq!(chunks[1], responses_completed_sse());
-    }
-
-    #[test]
-    fn completed_event_uses_the_generated_response_id() {
-        let mut decoder = ChatToResponsesSseDecoder::new("resp_local".to_string());
-
-        let chunks = decoder.push_chunk(b"data: [DONE]\n\n");
-        let output = chunks
-            .iter()
-            .map(|chunk| std::str::from_utf8(chunk).expect("utf8 chunk"))
-            .collect::<String>();
-
-        assert!(output.contains(r#""id":"resp_local""#));
-        assert!(!output.contains("resp_unknown"));
     }
 
     #[test]
@@ -444,3 +434,7 @@ data: [DONE]
         assert!(output.contains(r#""cache_write_tokens":2"#));
     }
 }
+
+#[cfg(test)]
+#[path = "chat_to_responses_extra_tests.rs"]
+mod extra_tests;

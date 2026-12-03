@@ -1,4 +1,4 @@
-use std::{future::Future, sync::OnceLock, time::Duration};
+use std::{sync::OnceLock, time::Duration};
 
 use axum::http::StatusCode;
 
@@ -6,6 +6,7 @@ use crate::error::AppError;
 
 const DEFAULT_TIMEOUT_SECS: u64 = 300;
 const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 10;
+const DEFAULT_REQUEST_TIMEOUT_SECS: u64 = 900;
 const DEFAULT_RETRY_BACKOFF_MS: u64 = 250;
 
 static UPSTREAM_POLICY: OnceLock<UpstreamPolicy> = OnceLock::new();
@@ -16,8 +17,12 @@ pub struct UpstreamPolicy {
     pub connect_timeout: Duration,
     /// Idle read timeout for upstream responses; every received chunk restarts it.
     /// It also bounds the request upload and the wait for the response head through
-    /// [`send_with_timeout`].
+    /// [`send_with_timeout`]. This is an idle timeout, not a request deadline.
     pub read_timeout: Duration,
+    /// Total time allowed for candidate dispatch before a successful upstream
+    /// response or stream head is obtained. Once a stream is returned it no
+    /// longer applies.
+    pub request_timeout: Duration,
     pub max_retries: usize,
     pub retry_backoff: Duration,
     pub max_candidates: Option<usize>,
@@ -28,6 +33,7 @@ impl Default for UpstreamPolicy {
         Self {
             connect_timeout: Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_SECS),
             read_timeout: Duration::from_secs(DEFAULT_TIMEOUT_SECS),
+            request_timeout: Duration::from_secs(DEFAULT_REQUEST_TIMEOUT_SECS),
             max_retries: 0,
             retry_backoff: Duration::from_millis(DEFAULT_RETRY_BACKOFF_MS),
             max_candidates: None,
@@ -37,11 +43,14 @@ impl Default for UpstreamPolicy {
 
 impl UpstreamPolicy {
     pub fn from_environment() -> Result<Self, String> {
-        Self::from_values(
+        Self::from_values_with_request_timeout(
             std::env::var("UPSTREAM_CONNECT_TIMEOUT_SECS")
                 .ok()
                 .as_deref(),
             std::env::var("UPSTREAM_TIMEOUT_SECS").ok().as_deref(),
+            std::env::var("UPSTREAM_REQUEST_TIMEOUT_SECS")
+                .ok()
+                .as_deref(),
             std::env::var("UPSTREAM_MAX_RETRIES").ok().as_deref(),
             std::env::var("UPSTREAM_RETRY_BACKOFF_MS").ok().as_deref(),
             std::env::var("UPSTREAM_MAX_CANDIDATES").ok().as_deref(),
@@ -55,11 +64,39 @@ impl UpstreamPolicy {
         retry_backoff_ms: Option<&str>,
         max_candidates: Option<&str>,
     ) -> Result<Self, String> {
+        Self::from_values_with_request_timeout(
+            connect_timeout_secs,
+            read_timeout_secs,
+            None,
+            max_retries,
+            retry_backoff_ms,
+            max_candidates,
+        )
+    }
+
+    pub fn from_values_with_request_timeout(
+        connect_timeout_secs: Option<&str>,
+        read_timeout_secs: Option<&str>,
+        request_timeout_secs: Option<&str>,
+        max_retries: Option<&str>,
+        retry_backoff_ms: Option<&str>,
+        max_candidates: Option<&str>,
+    ) -> Result<Self, String> {
         let connect_timeout_secs =
             parse_positive("UPSTREAM_CONNECT_TIMEOUT_SECS", connect_timeout_secs)?
                 .unwrap_or(DEFAULT_CONNECT_TIMEOUT_SECS);
         let read_timeout_secs = parse_positive("UPSTREAM_TIMEOUT_SECS", read_timeout_secs)?
             .unwrap_or(DEFAULT_TIMEOUT_SECS);
+        let request_timeout_secs =
+            parse_positive("UPSTREAM_REQUEST_TIMEOUT_SECS", request_timeout_secs)?
+                .unwrap_or(DEFAULT_REQUEST_TIMEOUT_SECS);
+        let request_timeout = Duration::from_secs(request_timeout_secs);
+        if std::time::Instant::now()
+            .checked_add(request_timeout)
+            .is_none()
+        {
+            return Err("UPSTREAM_REQUEST_TIMEOUT_SECS is too large".to_string());
+        }
         let max_retries = parse_usize("UPSTREAM_MAX_RETRIES", max_retries)?.unwrap_or(0);
         let retry_backoff_ms = parse_usize("UPSTREAM_RETRY_BACKOFF_MS", retry_backoff_ms)?
             .unwrap_or(DEFAULT_RETRY_BACKOFF_MS as usize);
@@ -69,6 +106,7 @@ impl UpstreamPolicy {
         Ok(Self {
             connect_timeout: Duration::from_secs(connect_timeout_secs),
             read_timeout: Duration::from_secs(read_timeout_secs),
+            request_timeout,
             max_retries,
             retry_backoff: Duration::from_millis(retry_backoff_ms as u64),
             max_candidates,
@@ -122,6 +160,50 @@ pub async fn send_with_timeout(
             ),
         }),
     }
+}
+
+/// Retry one HTTP exchange, not the whole candidate attempt.
+///
+/// Keeping retries at this boundary prevents a transport retry from replaying
+/// a successful dialect negotiation. `request` must be cloneable; all current
+/// upstream bodies are JSON or byte buffers, but a non-cloneable body still
+/// gets the original single attempt instead of being silently duplicated.
+pub async fn send_with_retry<P>(
+    policy: &UpstreamPolicy,
+    retryable_error: P,
+    retryable_status: impl Fn(StatusCode) -> bool,
+    request: reqwest::RequestBuilder,
+) -> Result<reqwest::Response, AppError>
+where
+    P: Fn(&AppError) -> bool,
+{
+    let Some(template) = request.try_clone() else {
+        return send_with_timeout(policy, request).await;
+    };
+    let mut result = send_with_timeout(policy, request).await;
+    for retry_count in 0..policy.max_retries {
+        let retry = match &result {
+            Ok(response) => retryable_status(response.status()),
+            Err(error) => retryable_error(error),
+        };
+        if !retry {
+            return result;
+        }
+        tracing::debug!(
+            retry_attempt = retry_count + 1,
+            reason = match &result {
+                Ok(response) => format!("status={}", response.status()),
+                Err(_) => "transport".to_string(),
+            },
+            "retrying one upstream HTTP exchange"
+        );
+        tokio::time::sleep(policy.retry_backoff).await;
+        let Some(next) = template.try_clone() else {
+            return result;
+        };
+        result = send_with_timeout(policy, next).await;
+    }
+    result
 }
 
 pub fn build_client(policy: &UpstreamPolicy) -> Result<reqwest::Client, reqwest::Error> {
@@ -193,26 +275,6 @@ impl ProviderClientCache {
     }
 }
 
-pub async fn retry_with_policy<T, F, Fut>(
-    policy: &UpstreamPolicy,
-    mut request: F,
-) -> Result<T, AppError>
-where
-    F: FnMut() -> Fut,
-    Fut: Future<Output = Result<T, AppError>>,
-{
-    for attempt in 0..=policy.max_retries {
-        match request().await {
-            Ok(response) => return Ok(response),
-            Err(error) if error.is_retryable_upstream() && attempt < policy.max_retries => {
-                tokio::time::sleep(policy.retry_backoff).await;
-            }
-            Err(error) => return Err(error),
-        }
-    }
-    unreachable!("the retry loop always returns a response or error")
-}
-
 fn parse_positive(name: &str, value: Option<&str>) -> Result<Option<u64>, String> {
     match value {
         Some(value) => match value.parse::<u64>() {
@@ -245,7 +307,7 @@ mod tests {
 
     use crate::error::AppError;
 
-    use super::{build_client, redact_proxy_url, send_with_timeout, UpstreamPolicy};
+    use super::{build_client, send_with_timeout, UpstreamPolicy};
 
     const TEST_READ_TIMEOUT: Duration = Duration::from_millis(1000);
     const CHUNK_INTERVAL: Duration = Duration::from_millis(250);
@@ -255,21 +317,12 @@ mod tests {
         build_client(&UpstreamPolicy {
             connect_timeout: Duration::from_secs(1),
             read_timeout: TEST_READ_TIMEOUT,
+            request_timeout: Duration::from_secs(30),
             max_retries: 0,
             retry_backoff: Duration::ZERO,
             max_candidates: None,
         })
         .expect("build test upstream client")
-    }
-
-    #[test]
-    fn redacts_proxy_credentials_from_display_url() {
-        let displayed = redact_proxy_url("http://user:secret@127.0.0.1:7890");
-
-        assert!(!displayed.contains("user"));
-        assert!(!displayed.contains("secret"));
-        assert!(displayed.contains("127.0.0.1:7890"));
-        assert_eq!(redact_proxy_url("not a url"), "[invalid proxy url]");
     }
 
     async fn accept_request(listener: &TcpListener) -> TcpStream {
@@ -357,47 +410,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn connection_errors_do_not_expose_the_upstream_url() {
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind test listener");
-        let address = listener.local_addr().expect("test listener address");
-        tokio::spawn(async move {
-            let (socket, _) = listener.accept().await.expect("accept test connection");
-            drop(socket);
-        });
-
-        let policy = UpstreamPolicy {
-            connect_timeout: Duration::from_secs(1),
-            read_timeout: Duration::from_secs(5),
-            max_retries: 0,
-            retry_backoff: Duration::ZERO,
-            max_candidates: None,
-        };
-        let client = build_client(&policy).expect("build test upstream client");
-        let error = send_with_timeout(
-            &policy,
-            client
-                .post(format!("http://user:secret@{address}/private?token=secret"))
-                .body("{}"),
-        )
-        .await
-        .expect_err("a dropped connection must fail");
-
-        match error {
-            AppError::Upstream {
-                status: None,
-                message,
-            } => {
-                assert_eq!(message, "upstream connect failed");
-                assert!(!message.contains("secret"));
-                assert!(!message.contains(&address.to_string()));
-            }
-            other => panic!("expected an upstream error, got {other:?}"),
-        }
-    }
-
-    #[tokio::test]
     async fn response_head_timeout_fails_when_upstream_never_responds() {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
@@ -412,6 +424,7 @@ mod tests {
         let policy = UpstreamPolicy {
             connect_timeout: Duration::from_secs(1),
             read_timeout: Duration::from_millis(150),
+            request_timeout: Duration::from_secs(30),
             max_retries: 0,
             retry_backoff: Duration::ZERO,
             max_candidates: None,

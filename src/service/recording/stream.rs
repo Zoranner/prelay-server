@@ -19,7 +19,7 @@ use crate::{
             record_first_chunk_with_rollout_best_effort, record_stream_with_rollout,
             StreamRecording, StreamRollout,
         },
-        state::RecordedStream,
+        state::{RecordedStream, RecordedStreamFailureState},
         write::{record_completed_turn, CompletedTurnRecord},
     },
     store::{
@@ -174,6 +174,7 @@ where
         .clone();
     let mut upstream = Box::pin(stream);
     let first = upstream.next().await;
+    let failure = RecordedStreamFailureState::default();
     let Some(first) = first else {
         log.status = "failed".to_string();
         log.http_status = 502;
@@ -194,7 +195,10 @@ where
             },
         )
         .await?;
-        return Ok(Box::pin(futures::stream::empty()));
+        return Ok(RecordedStream::new(
+            Box::pin(futures::stream::empty()),
+            failure,
+        ));
     };
 
     let first_is_ok = first.is_ok();
@@ -263,11 +267,19 @@ where
         finished: false,
     };
     let (sender, receiver) = mpsc::channel(forward::CHANNEL_CAPACITY);
-    tokio::spawn(forward_journal_stream(stream_state, first, sender));
-    Ok(Box::pin(futures::stream::unfold(
-        receiver,
-        |mut receiver| async move { receiver.recv().await.map(|item| (item, receiver)) },
-    )))
+    tokio::spawn(forward_journal_stream(
+        stream_state,
+        first,
+        sender,
+        failure.clone(),
+    ));
+    Ok(RecordedStream::new(
+        Box::pin(futures::stream::unfold(
+            receiver,
+            |mut receiver| async move { receiver.recv().await.map(|item| (item, receiver)) },
+        )),
+        failure,
+    ))
 }
 
 struct JournalStreamInput {

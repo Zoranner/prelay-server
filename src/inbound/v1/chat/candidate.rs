@@ -18,14 +18,19 @@ use crate::{
     domain::activity::rollout::SessionContext,
     domain::stats::ActivityInsert,
     error::AppError,
-    inbound::v1::{auth::CurrentProtocolAccess, endpoint_resolver::ResolvedEndpointProvider},
+    inbound::v1::{
+        auth::CurrentProtocolAccess, candidates::StreamSettlement,
+        endpoint_resolver::ResolvedEndpointProvider,
+    },
     service::{
+        failover::{failure_policy, upstream_status_policy},
         recording::{
             record_completed_turn, record_stream_with_journal, CompletedTurnRecord,
             StreamRecording, StreamRollout,
         },
         upstream_errors::{upstream_failure_message, upstream_observability},
     },
+    store::storage::ProtocolAccess,
     AppState,
 };
 
@@ -34,6 +39,7 @@ pub(super) struct ChatCandidateRequest {
     pub(super) session_id: String,
     pub(super) session: SessionContext,
     pub(super) model: String,
+    pub(super) session_key: Option<String>,
     pub(super) is_streaming: bool,
     pub(super) started_at: std::time::Instant,
     pub(super) started_at_wall: chrono::DateTime<chrono::Utc>,
@@ -50,6 +56,7 @@ pub(super) async fn create_chat_completion_with_candidate(
         session_id,
         session,
         model,
+        session_key,
         is_streaming,
         started_at,
         started_at_wall,
@@ -74,8 +81,10 @@ pub(super) async fn create_chat_completion_with_candidate(
         },
     )
     .json(&payload);
-    let upstream_response = crate::outbound::client::send_with_timeout(
+    let upstream_response = crate::outbound::client::send_with_retry(
         crate::outbound::client::policy(),
+        |error| failure_policy(error).retry_same_candidate,
+        |status| upstream_status_policy(status).retry_same_candidate,
         upstream_request,
     )
     .await?;
@@ -134,6 +143,19 @@ pub(super) async fn create_chat_completion_with_candidate(
     if is_streaming {
         let upstream_request_id =
             upstream_observability(upstream_response.headers(), None).request_id;
+        let (stream, stream_stats) = native_chat_sse_with_stats(upstream_response).await?;
+        let settlement = StreamSettlement::new(
+            state.clone(),
+            ProtocolAccess {
+                identity_id: access.identity_id.clone(),
+                endpoint_id: access.endpoint_id.clone(),
+                endpoint_name: access.endpoint_name.clone(),
+            },
+            model.clone(),
+            session_key,
+            provider.id.clone(),
+            Some(stream_stats.clone()),
+        );
         let log = ActivityInsert {
             protocol_in: "chat_completions".to_string(),
             protocol_out: "chat_completions".to_string(),
@@ -160,26 +182,24 @@ pub(super) async fn create_chat_completion_with_candidate(
             tool_call_count: None,
             upstream_request_id,
         };
-        let (stream, stream_stats) = native_chat_sse_with_stats(upstream_response).await?;
-        let body = Body::from_stream(with_sse_keepalive(
-            record_stream_with_journal(
-                state,
-                access.identity_id.clone(),
-                stream,
-                log,
-                started_at,
-                started_at_wall,
-                StreamRecording {
-                    stats: stream_stats,
-                    rollout: StreamRollout {
-                        request_events: conversation_events_from_chat_request(&payload),
-                        session: session.clone(),
-                    },
-                    session: None,
+        let recorded = record_stream_with_journal(
+            state,
+            access.identity_id.clone(),
+            stream,
+            log,
+            started_at,
+            started_at_wall,
+            StreamRecording {
+                stats: stream_stats,
+                rollout: StreamRollout {
+                    request_events: conversation_events_from_chat_request(&payload),
+                    session: session.clone(),
                 },
-            )
-            .await?,
-        ));
+                session: None,
+            },
+        )
+        .await?;
+        let body = Body::from_stream(with_sse_keepalive(settlement.wrap(recorded)));
         return Ok(([(header::CONTENT_TYPE, "text/event-stream")], body).into_response());
     }
 

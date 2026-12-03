@@ -1,8 +1,6 @@
 use axum::body::Bytes;
 use serde_json::Value;
 
-use crate::codec::providers::responses::CustomToolCompat;
-
 use super::super::{
     events::{InternalFinishReason, InternalStreamEvent, StreamUsage},
     pipeline::{ByteStreamDecoder, SharedStreamStats},
@@ -15,15 +13,9 @@ pub(crate) struct NativeResponsesSseStatsDecoder {
     event_name: Option<String>,
     data_lines: Vec<String>,
     stats: Option<SharedStreamStats>,
-    custom_tools: Option<CustomToolCompat>,
 }
 
 impl NativeResponsesSseStatsDecoder {
-    pub(crate) fn with_custom_tools(mut self, custom_tools: Option<CustomToolCompat>) -> Self {
-        self.custom_tools = custom_tools;
-        self
-    }
-
     fn process_line(&mut self, line: &[u8]) {
         if line.is_empty() {
             self.record_event();
@@ -57,12 +49,7 @@ impl NativeResponsesSseStatsDecoder {
         if let Some(response_id) = decode_responses_response_id(&data) {
             stats.upstream_response_id = Some(response_id);
         }
-        if let Some(mut output_items) = decode_responses_output_items(&data) {
-            if let Some(custom_tools) = &self.custom_tools {
-                for item in &mut output_items {
-                    custom_tools.translate_output_item(item);
-                }
-            }
+        if let Some(output_items) = decode_responses_output_items(&data) {
             stats.response_output_items = output_items;
         }
         for event in decode_responses_sse_event(event_name.as_deref(), &data) {

@@ -71,11 +71,7 @@ pub(super) async fn create_response(
         .as_ref()
         .and_then(|parent| parent.conversation_id.clone())
         .unwrap_or_else(|| format!("conv_{}", uuid::Uuid::new_v4().simple()));
-    let session_key = access
-        .thread_id
-        .clone()
-        .or_else(|| access.session_id.clone())
-        .unwrap_or_else(|| conversation_id.clone());
+    let session_key = access.session_key(&conversation_id);
     let candidates = resolve_language_model_candidates(
         &state,
         &access,
@@ -126,23 +122,25 @@ pub(super) async fn create_response(
         },
     )
     .await?;
-    state.session_routes.remember(
-        &access.endpoint_id,
-        &model_requested,
-        &session_key,
-        &provider_id,
-    );
-    record_provider_observation_best_effort(
-        &state,
-        &ProtocolAccess {
-            identity_id: access.identity_id.clone(),
-            endpoint_id: access.endpoint_id.clone(),
-            endpoint_name: access.endpoint_name.clone(),
-        },
-        &model_requested,
-        &provider_id,
-    )
-    .await;
+    if !is_streaming {
+        state.session_routes.remember(
+            &access.endpoint_id,
+            &model_requested,
+            &session_key,
+            &provider_id,
+        );
+        record_provider_observation_best_effort(
+            &state,
+            &ProtocolAccess {
+                identity_id: access.identity_id.clone(),
+                endpoint_id: access.endpoint_id.clone(),
+                endpoint_name: access.endpoint_name.clone(),
+            },
+            &model_requested,
+            &provider_id,
+        )
+        .await;
+    }
     Ok(hold_reservation(
         response,
         reservation,

@@ -78,7 +78,6 @@ async fn test_state_with_connection() -> (AppState, DatabaseConnection) {
             reqwest::Client::new(),
         ),
         failover: Default::default(),
-        responses_compat: Default::default(),
         session_routes: Default::default(),
         quota: crate::service::quota::QuotaService::new(reqwest::Client::new(), provider_catalog),
         recording: None,

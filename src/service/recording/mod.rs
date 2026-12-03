@@ -18,6 +18,8 @@ pub use record::{
 };
 pub use runtime::RecordingRuntime;
 pub(crate) use runtime::{RecordingHealthStatus, RecordingRuntimeConfig};
+pub use state::RecordedStream;
+pub(crate) use state::{RecordedStreamFailure, RecordedStreamFailureState};
 pub(crate) use stream::{
     record_image_stream_with_journal, record_stream_with_journal, ImageStreamRecording,
 };

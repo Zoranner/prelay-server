@@ -103,6 +103,31 @@ impl SessionRouteRegistry {
         );
     }
 
+    /// 流式响应失败后撤销指向该供应商的粘性，避免下一轮继续命中它。
+    ///
+    /// 只删除当前仍指向失败供应商的条目；如果其他请求已经把会话迁到另一个
+    /// 供应商，不能误删新的选择。
+    pub fn forget(
+        &self,
+        endpoint_id: &str,
+        model_name: &str,
+        session_key: &str,
+        provider_id: &str,
+    ) {
+        let key = RouteKey {
+            endpoint_id: endpoint_id.to_string(),
+            model_name: model_name.to_string(),
+            session_key: session_key.to_string(),
+        };
+        let mut routes = self.lock();
+        if routes
+            .get(&key)
+            .is_some_and(|entry| entry.provider_id == provider_id)
+        {
+            routes.remove(&key);
+        }
+    }
+
     /// 接入点配置变化后，旧会话不再沿用之前的供应商。
     pub fn clear_endpoint(&self, endpoint_id: &str) {
         self.lock().retain(|key, _| key.endpoint_id != endpoint_id);
@@ -176,6 +201,37 @@ mod tests {
         assert_eq!(
             routes.provider_for("endpoint-2", "model-a", "session-a"),
             Some("provider-2".to_string())
+        );
+    }
+
+    #[test]
+    fn forgetting_a_session_removes_only_that_route() {
+        let routes = SessionRouteRegistry::default();
+        routes.remember("endpoint-1", "model-a", "session-a", "provider-1");
+        routes.remember("endpoint-1", "model-a", "session-b", "provider-2");
+
+        routes.forget("endpoint-1", "model-a", "session-a", "provider-1");
+
+        assert_eq!(
+            routes.provider_for("endpoint-1", "model-a", "session-a"),
+            None
+        );
+        assert_eq!(
+            routes.provider_for("endpoint-1", "model-a", "session-b"),
+            Some("provider-2".to_string())
+        );
+    }
+
+    #[test]
+    fn forgetting_a_different_provider_keeps_the_current_route() {
+        let routes = SessionRouteRegistry::default();
+        routes.remember("endpoint-1", "model-a", "session-a", "provider-1");
+
+        routes.forget("endpoint-1", "model-a", "session-a", "provider-2");
+
+        assert_eq!(
+            routes.provider_for("endpoint-1", "model-a", "session-a"),
+            Some("provider-1".to_string())
         );
     }
 }

@@ -4,19 +4,16 @@ use axum::body::Bytes;
 use futures::{stream, Stream, StreamExt};
 use serde_json::Value;
 
-use crate::codec::providers::responses::CustomToolStreamState;
-
 pub(super) fn rewrite_response_stream<S>(
     upstream: S,
     local_id: String,
-    custom_tools: Option<CustomToolStreamState>,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>>
 where
     S: Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static,
 {
     let state = RewriteState {
         upstream: Box::pin(upstream),
-        rewriter: ResponseIdRewriter::new(local_id, custom_tools),
+        rewriter: ResponseIdRewriter::new(local_id),
         pending: VecDeque::new(),
         upstream_done: false,
     };
@@ -50,15 +47,13 @@ struct RewriteState {
 struct ResponseIdRewriter {
     event_buffer: Vec<u8>,
     local_id: String,
-    custom_tools: Option<CustomToolStreamState>,
 }
 
 impl ResponseIdRewriter {
-    fn new(local_id: String, custom_tools: Option<CustomToolStreamState>) -> Self {
+    fn new(local_id: String) -> Self {
         Self {
             event_buffer: Vec::new(),
             local_id,
-            custom_tools,
         }
     }
 
@@ -107,15 +102,7 @@ impl ResponseIdRewriter {
             return Bytes::copy_from_slice(event);
         };
         let original = value.clone();
-        let drop_event = if let Some(custom_tools) = &mut self.custom_tools {
-            custom_tools.rewrite_event(&mut value)
-        } else {
-            false
-        };
         rewrite_value(&mut value, &self.local_id);
-        if drop_event {
-            return Bytes::new();
-        }
         if value == original {
             return Bytes::copy_from_slice(event);
         }
@@ -204,38 +191,14 @@ mod tests {
     use axum::body::Bytes;
     use futures::{stream, TryStreamExt};
 
-    use crate::codec::providers::responses::{CustomToolCompat, CustomToolStreamState};
-
     use super::rewrite_response_stream;
 
     async fn rewrite(input: &'static [u8], local_id: &str) -> String {
         let stream = stream::iter([Ok::<_, std::io::Error>(Bytes::from_static(input))]);
-        let chunks = rewrite_response_stream(stream, local_id.to_string(), None)
+        let chunks = rewrite_response_stream(stream, local_id.to_string())
             .try_collect::<Vec<_>>()
             .await
             .expect("rewrite stream");
-        chunks
-            .into_iter()
-            .map(|chunk| String::from_utf8(chunk.to_vec()).expect("utf8 chunk"))
-            .collect()
-    }
-
-    async fn rewrite_custom_tools(input: &'static [u8], local_id: &str) -> String {
-        let compat = CustomToolCompat::from_payload(
-            &serde_json::json!({
-                "tools": [{ "type": "custom", "name": "apply_patch" }]
-            }),
-            &[],
-        );
-        let stream = stream::iter([Ok::<_, std::io::Error>(Bytes::from_static(input))]);
-        let chunks = rewrite_response_stream(
-            stream,
-            local_id.to_string(),
-            Some(CustomToolStreamState::new(compat)),
-        )
-        .try_collect::<Vec<_>>()
-        .await
-        .expect("rewrite stream");
         chunks
             .into_iter()
             .map(|chunk| String::from_utf8(chunk.to_vec()).expect("utf8 chunk"))
@@ -272,7 +235,7 @@ mod tests {
                 b"stream\"}}\n\ndata: [DONE]\n\n",
             )),
         ]);
-        let chunks = rewrite_response_stream(stream, "resp_local".to_string(), None)
+        let chunks = rewrite_response_stream(stream, "resp_local".to_string())
             .try_collect::<Vec<_>>()
             .await
             .expect("rewrite stream");
@@ -296,30 +259,5 @@ mod tests {
 
         assert!(output.contains(r#""id":"resp_local""#));
         assert!(!output.ends_with('\n'));
-    }
-
-    #[tokio::test]
-    async fn rewrites_custom_tool_stream_and_drops_function_arguments() {
-        let output = rewrite_custom_tools(
-            b"event: response.output_item.added\n\
-              data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item_id\":\"item_1\",\"item\":{\"type\":\"function_call\",\"id\":\"item_1\",\"call_id\":\"call_1\",\"name\":\"apply_patch\",\"arguments\":\"\"}}\n\n\
-              event: response.function_call_arguments.delta\n\
-              data: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"item_1\",\"output_index\":0,\"delta\":\"{\\\"input\\\":\\\"*** Begin\"}\n\n\
-              event: response.function_call_arguments.done\n\
-              data: {\"type\":\"response.function_call_arguments.done\",\"item_id\":\"item_1\",\"output_index\":0,\"name\":\"apply_patch\",\"arguments\":\"{\\\"input\\\":\\\"*** Begin Patch\\\"}\"}\n\n\
-              event: response.output_item.done\n\
-              data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item_id\":\"item_1\",\"item\":{\"type\":\"function_call\",\"id\":\"item_1\",\"call_id\":\"call_1\",\"name\":\"apply_patch\",\"arguments\":\"{\\\"input\\\":\\\"*** Begin Patch\\\"}\"}}\n\n\
-              event: response.completed\n\
-              data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_upstream\",\"output\":[{\"type\":\"function_call\",\"id\":\"item_1\",\"call_id\":\"call_1\",\"name\":\"apply_patch\",\"arguments\":\"{\\\"input\\\":\\\"*** Begin Patch\\\"}\"}]}}\n\n\
-              data: [DONE]\n\n",
-            "resp_local",
-        )
-        .await;
-
-        assert!(output.contains(r#""type":"custom_tool_call""#));
-        assert!(output.contains(r#""input":"*** Begin Patch""#));
-        assert!(!output.contains("response.function_call_arguments"));
-        assert!(output.contains(r#""response":{"id":"resp_local""#));
-        assert!(output.ends_with("data: [DONE]\n\n"));
     }
 }

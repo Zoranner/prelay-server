@@ -30,6 +30,7 @@ pub(super) struct ResponseBridgeContext {
     pub(super) model_requested: String,
     pub(super) is_streaming: bool,
     pub(super) conversation_id: String,
+    pub(super) session_key: String,
     pub(super) session_id: String,
     pub(super) session: SessionContext,
     pub(super) started_at: std::time::Instant,
@@ -61,6 +62,7 @@ pub(super) async fn create_response_with_candidate(
         .session_id
         .clone()
         .unwrap_or_else(|| conversation_id.clone());
+    let session_key = access.session_key(&conversation_id);
     let session = access.session_context(&conversation_id);
     let current_items = current_input_items(payload.as_ref())?;
     let input_items = match parent_state.as_deref() {
@@ -75,6 +77,7 @@ pub(super) async fn create_response_with_candidate(
         model_requested,
         is_streaming,
         conversation_id,
+        session_key,
         session_id,
         session,
         started_at,

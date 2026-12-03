@@ -1,123 +1,28 @@
-use std::{future::Future, time::Duration};
-
-use axum::{body::Body, response::Response};
-use futures::StreamExt;
-
-use crate::{
-    error::AppError, inbound::v1::endpoint_resolver::ResolvedEndpointProvider,
-    outbound::client::retry_with_policy, service::failover::FailoverRegistry,
-    service::quota::ReservationGuard,
-};
-
+mod lifecycle;
+mod run;
+mod stream;
 mod summary;
 
-use summary::{aggregate_candidate_failures, CandidateFailure};
-
-pub(super) async fn run_endpoint_model_candidates<T, F, Fut, R, RFut>(
-    candidates: Vec<ResolvedEndpointProvider>,
-    failover: &FailoverRegistry,
-    no_candidate_error: AppError,
-    mut reserve: R,
-    mut attempt: F,
-) -> Result<(T, String, ReservationGuard), AppError>
-where
-    F: FnMut(ResolvedEndpointProvider) -> Fut,
-    Fut: Future<Output = Result<T, AppError>>,
-    R: FnMut(&ResolvedEndpointProvider) -> RFut,
-    RFut: Future<Output = Result<ReservationGuard, AppError>>,
-{
-    let policy = crate::outbound::client::policy();
-    let ordered = order_candidates(candidates, failover);
-    let total_candidates = ordered.len();
-    let limit = policy.max_candidates.unwrap_or(usize::MAX);
-    let mut failures = Vec::new();
-
-    for resolved in ordered.into_iter().take(limit) {
-        let provider_id = resolved.provider.id.clone();
-        let provider_name = resolved.provider.name.clone();
-        let guard = match reserve(&resolved).await {
-            Ok(guard) => guard,
-            Err(error) => {
-                failover.rest(&provider_id, Duration::from_secs(30));
-                failures.push(CandidateFailure {
-                    provider_id,
-                    provider_name,
-                    error,
-                });
-                continue;
-            }
-        };
-        match retry_with_policy(policy, || attempt(resolved.clone())).await {
-            Ok(response) => {
-                failover.clear(&provider_id);
-                return Ok((response, provider_id, guard));
-            }
-            Err(error) if error.is_failoverable_upstream() => {
-                drop(guard);
-                if let Some(base) = crate::service::failover::rest_base(&error) {
-                    failover.rest(&provider_id, base);
-                }
-                failures.push(CandidateFailure {
-                    provider_id,
-                    provider_name,
-                    error,
-                });
-            }
-            Err(error) => {
-                drop(guard);
-                return Err(error);
-            }
-        }
-    }
-
-    match failures.len() {
-        0 => Err(no_candidate_error),
-        1 if total_candidates <= 1 => Err(failures.remove(0).error),
-        _ => Err(aggregate_candidate_failures(
-            &failures,
-            total_candidates,
-            limit,
-        )),
-    }
-}
-
-/// 把预留绑定到响应体生命周期，流式响应结束或断开后才释放。
-pub(crate) fn hold_reservation(
-    response: Response,
-    mut guard: ReservationGuard,
-    settle_pending: bool,
-) -> Response {
-    guard.set_settle_on_drop(settle_pending && response.status().is_success());
-    let (parts, body) = response.into_parts();
-    let body = Body::from_stream(body.into_data_stream().map(move |chunk| {
-        let _held = &guard;
-        chunk
-    }));
-    Response::from_parts(parts, body)
-}
-
-/// 冷却中的候选排到最后（各自保持原有相对顺序），但不会被丢弃。
-fn order_candidates(
-    candidates: Vec<ResolvedEndpointProvider>,
-    failover: &FailoverRegistry,
-) -> Vec<ResolvedEndpointProvider> {
-    let (resting, ready): (Vec<_>, Vec<_>) = candidates
-        .into_iter()
-        .partition(|candidate| failover.resting(&candidate.provider.id));
-    ready.into_iter().chain(resting).collect()
-}
+pub(crate) use lifecycle::hold_reservation;
+pub(crate) use run::run_endpoint_model_candidates;
+#[cfg(test)]
+pub(super) use run::run_endpoint_model_candidates_with_policy;
+pub(crate) use stream::StreamSettlement;
 
 #[cfg(test)]
 mod tests {
     use axum::{body::Body, response::Response};
     use futures::stream;
 
-    use super::{hold_reservation, run_endpoint_model_candidates};
+    use super::{
+        hold_reservation, run_endpoint_model_candidates, run_endpoint_model_candidates_with_policy,
+    };
     use crate::{
         codec::providers::spec::UpstreamProtocol,
         domain::registry::ProviderConfig,
         error::AppError,
         inbound::v1::endpoint_resolver::ResolvedEndpointProvider,
+        outbound::client::UpstreamPolicy,
         service::{failover::FailoverRegistry, quota::QuotaReservations},
     };
     use axum::http::StatusCode;
@@ -305,6 +210,8 @@ mod tests {
         assert!(message.contains(
             "provider b (b): 400 Bad Request [upstream_status] - unsupported_input_item"
         ));
+        assert!(message.contains("class=candidate_quota"));
+        assert!(message.contains("class=candidate_rejected"));
     }
 
     #[tokio::test]
@@ -371,6 +278,105 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn shared_quota_reservation_does_not_rest_the_provider() {
+        let registry = FailoverRegistry::default();
+        let result = run_endpoint_model_candidates(
+            vec![provider("a"), provider("b")],
+            &registry,
+            AppError::BadRequest("no candidate".to_string()),
+            |candidate| {
+                let provider_id = candidate.provider.id.clone();
+                async move {
+                    if provider_id == "a" {
+                        Err(AppError::OpenAi {
+                            status: StatusCode::TOO_MANY_REQUESTS,
+                            error_type: "insufficient_quota",
+                            code: "shared_quota_exhausted",
+                            param: None,
+                            message: "shared quota exhausted".to_string(),
+                        })
+                    } else {
+                        Ok(crate::service::quota::ReservationGuard::none())
+                    }
+                }
+            },
+            |candidate| async move {
+                assert_eq!(candidate.provider.id, "b");
+                Ok("ok")
+            },
+        )
+        .await
+        .expect("second candidate answers");
+
+        assert_eq!(result.1, "b");
+        assert!(
+            !registry.resting("a"),
+            "identity-scoped quota must not rest the provider"
+        );
+    }
+
+    #[tokio::test]
+    async fn infrastructure_reservation_failure_stops_without_failover() {
+        let registry = FailoverRegistry::default();
+        let tried = Arc::new(Mutex::new(Vec::new()));
+        let seen = tried.clone();
+
+        let result = run_endpoint_model_candidates(
+            vec![provider("a"), provider("b")],
+            &registry,
+            AppError::BadRequest("no candidate".to_string()),
+            |_| async {
+                Err::<crate::service::quota::ReservationGuard, _>(AppError::Internal(
+                    anyhow::anyhow!("database down"),
+                ))
+            },
+            move |candidate| {
+                let seen = seen.clone();
+                async move {
+                    seen.lock().expect("tried").push(candidate.provider.id);
+                    Ok("unexpected")
+                }
+            },
+        )
+        .await;
+
+        assert!(matches!(result, Err(AppError::Internal(_))));
+        assert!(tried.lock().expect("tried").is_empty());
+        assert!(!registry.resting("a"));
+        assert!(!registry.resting("b"));
+    }
+
+    #[tokio::test]
+    async fn exhausted_request_budget_stops_without_resting_a_provider() {
+        let registry = FailoverRegistry::default();
+        let policy = UpstreamPolicy {
+            connect_timeout: Duration::from_secs(1),
+            read_timeout: Duration::from_secs(1),
+            request_timeout: Duration::from_millis(10),
+            max_retries: 0,
+            retry_backoff: Duration::ZERO,
+            max_candidates: None,
+        };
+
+        let result = run_endpoint_model_candidates_with_policy(
+            vec![provider("a"), provider("b")],
+            &registry,
+            AppError::BadRequest("no candidate".to_string()),
+            &mut |_| async { Ok::<_, AppError>(crate::service::quota::ReservationGuard::none()) },
+            &mut |_| async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                Ok::<_, AppError>("late")
+            },
+            &policy,
+        )
+        .await;
+
+        assert!(matches!(result, Err(AppError::RequestTimeout { .. })));
+        assert!(!registry.resting("a"));
+        assert!(!registry.resting("b"));
+    }
+
+    #[tokio::test]
     async fn reservation_is_held_until_the_response_is_dropped() {
         let reservations = QuotaReservations::default();
         let windows = vec![prelay_protocol::QuotaWindow {
@@ -398,5 +404,36 @@ mod tests {
         assert_eq!(reservations.held_total("provider", "identity"), 100);
         drop(response);
         assert_eq!(reservations.held_total("provider", "identity"), 0);
+    }
+
+    #[tokio::test]
+    async fn all_shared_quota_failures_keep_the_actionable_429() {
+        let registry = FailoverRegistry::default();
+        let result = run_endpoint_model_candidates(
+            vec![provider("a"), provider("b")],
+            &registry,
+            AppError::BadRequest("no candidate".to_string()),
+            |_| async {
+                Err::<crate::service::quota::ReservationGuard, _>(AppError::OpenAi {
+                    status: StatusCode::TOO_MANY_REQUESTS,
+                    error_type: "insufficient_quota",
+                    code: "shared_quota_exhausted",
+                    param: None,
+                    message: "shared quota exhausted".to_string(),
+                })
+            },
+            |_| async { Ok::<_, AppError>("unexpected") },
+        )
+        .await;
+
+        match expect_error(result) {
+            AppError::OpenAi { status, code, .. } => {
+                assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+                assert_eq!(code, "shared_quota_exhausted");
+            }
+            error => panic!("unexpected error: {error:?}"),
+        }
+        assert!(!registry.resting("a"));
+        assert!(!registry.resting("b"));
     }
 }

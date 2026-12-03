@@ -23,7 +23,7 @@ use crate::{
         activity::{ContentDraft, ContentEventBody, ConversationError, RawStreamContentCapture},
         stats::{ActivityInsert, StreamActivityUpdate},
     },
-    service::recording::{options::StreamSession, RecordingRuntime},
+    service::recording::{options::StreamSession, RecordedStreamFailureState, RecordingRuntime},
     store::{
         recording_journal::{
             RecordEnvelope, RecordKind, RecordedContentEvent, ResponseStateRecord,
@@ -238,15 +238,19 @@ pub(super) async fn forward_journal_stream(
     mut state: JournalStreamState,
     first: Result<Bytes, io::Error>,
     sender: mpsc::Sender<Result<Bytes, io::Error>>,
+    failure: RecordedStreamFailureState,
 ) {
     let mut sender = Some(sender);
     let mut drain_deadline = None;
     let first_failed = first.is_err();
+    if first_failed {
+        failure.mark_upstream();
+    }
     state.observe_item(&first);
 
     if !first_failed && state.stream_completed() {
         if let Err(error) = state.finish_success().await {
-            send_journal_error(&mut sender, error).await;
+            send_journal_error(&mut sender, &failure, error).await;
             return;
         }
     }
@@ -311,10 +315,13 @@ pub(super) async fn forward_journal_stream(
             return;
         };
         let item_failed = item.is_err();
+        if item_failed {
+            failure.mark_upstream();
+        }
         state.observe_item(&item);
         if !item_failed && state.stream_completed() && !state.finished {
             if let Err(error) = state.finish_success().await {
-                send_journal_error(&mut sender, error).await;
+                send_journal_error(&mut sender, &failure, error).await;
                 return;
             }
         }
@@ -340,8 +347,10 @@ pub(super) async fn forward_journal_stream(
 
 async fn send_journal_error(
     sender: &mut Option<mpsc::Sender<Result<Bytes, io::Error>>>,
+    failure: &RecordedStreamFailureState,
     error: StorageError,
 ) {
+    failure.mark_local();
     tracing::error!(
         error = %error,
         "recording commit failed before the stream completion event"
