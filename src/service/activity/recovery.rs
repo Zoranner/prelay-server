@@ -18,7 +18,19 @@ impl ActivityStore {
         let interrupted = self.storage.list_writing_rollouts().await?;
         let recovered = interrupted.len() as u64;
         for rollout in interrupted {
-            let finished = self.finish_interrupted_rollout(&rollout).await?;
+            // 单条 rollout 续写失败只影响它自己的状态：不能让它中断整批恢复，
+            // 否则一条坏记录会把其他待恢复的活动一起留在 writing。
+            let finished = match self.finish_interrupted_rollout(&rollout).await {
+                Ok(finished) => finished,
+                Err(error) => {
+                    tracing::warn!(
+                        activity_id = %rollout.activity_id,
+                        error = %error,
+                        "could not finish an interrupted activity turn; recording it as partial"
+                    );
+                    None
+                }
+            };
             let update = finished
                 .map(|summary| RecoveredRollout {
                     activity_id: rollout.activity_id.clone(),

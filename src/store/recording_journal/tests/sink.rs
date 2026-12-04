@@ -27,6 +27,31 @@ use crate::{
 };
 
 #[tokio::test]
+async fn quarantine_releases_the_pending_identity_even_without_activity_rows() {
+    let directory = tempdir().expect("temporary rollout directory");
+    let database = MockDatabase::new(DbBackend::Postgres).into_connection();
+    let storage = Storage::from_connection(database, MasterKey::from_bytes([0; 32]));
+    let rollouts = RolloutStore::new(directory.path().to_path_buf());
+    let pending = PendingIdentities::default();
+    pending.register("identity-1");
+    let sink = ActivityMaterializeSink::new(
+        storage,
+        rollouts,
+        PendingResponseStates::default(),
+        pending.clone(),
+    );
+
+    sink.quarantine("activity-1", Some("identity-1"), "thread conflict")
+        .await
+        .expect("quarantine bookkeeping must not fail the pipeline");
+
+    assert!(
+        !pending.has("identity-1"),
+        "a quarantined record must not keep the identity pending forever"
+    );
+}
+
+#[tokio::test]
 async fn rejects_a_malformed_provider_observation() {
     let directory = tempdir().expect("temporary rollout directory");
     let database = MockDatabase::new(DbBackend::Postgres).into_connection();

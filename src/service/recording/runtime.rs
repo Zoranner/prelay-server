@@ -109,6 +109,7 @@ impl RecordingRuntime {
         // Drain every pass before the HTTP router is allowed to start.
         let mut applied_records = 0;
         let mut skipped_records = 0;
+        let mut quarantined_records = 0;
         let mut batches = 0;
         loop {
             let replay = materializer
@@ -117,8 +118,9 @@ impl RecordingRuntime {
                 .map_err(|error| RecordingRuntimeError::Materializer(error.to_string()))?;
             applied_records += replay.applied_records;
             skipped_records += replay.skipped_records;
+            quarantined_records += replay.quarantined_records;
             batches += replay.batches;
-            if replay.applied_records == 0 {
+            if replay.applied_records == 0 && replay.quarantined_records == 0 {
                 break;
             }
         }
@@ -126,11 +128,24 @@ impl RecordingRuntime {
             tracing::info!(
                 applied_records,
                 skipped_records,
+                quarantined_records,
                 batches,
                 "replayed committed recording journal at startup"
             );
         }
+        if quarantined_records > 0 {
+            tracing::error!(
+                quarantined_records,
+                "quarantined recording journal records that could not be materialized"
+            );
+        }
         let health = Arc::new(RuntimeHealth::new());
+        if quarantined_records > 0 {
+            health.record_quarantined(
+                quarantined_records,
+                "startup replay quarantined records that do not match their thread",
+            );
+        }
         health.journal_bytes.store(
             directory_bytes(&config.journal_dir).unwrap_or_default(),
             Ordering::Release,
@@ -162,8 +177,18 @@ impl RecordingRuntime {
                     _ = &mut shutdown_rx => break,
                     _ = ticker.tick() => {
                         match materializer.replay_all(&cipher).await {
-                            Ok(_) => {
+                            Ok(summary) => {
                                 consecutive_failures = 0;
+                                if summary.quarantined_records > 0 {
+                                    tracing::error!(
+                                        quarantined_records = summary.quarantined_records,
+                                        "quarantined recording journal records that could not be materialized"
+                                    );
+                                    task_health.record_quarantined(
+                                        summary.quarantined_records,
+                                        "records that do not match their thread were quarantined",
+                                    );
+                                }
                                 task_health.record_materialized(
                                     materializer.last_applied_sequence(),
                                     materialize_lag_slo,
@@ -213,18 +238,29 @@ impl RecordingRuntime {
                     }
                 }
             }
-            if let Err(error) = materializer.replay_all(&cipher).await {
-                tracing::error!(
-                    error = %error,
-                    "recording materializer final drain failed"
-                );
-            } else {
-                task_health
-                    .record_materialized(materializer.last_applied_sequence(), materialize_lag_slo);
-                task_health.journal_bytes.store(
-                    directory_bytes(&task_journal_dir).unwrap_or_default(),
-                    Ordering::Release,
-                );
+            match materializer.replay_all(&cipher).await {
+                Ok(summary) => {
+                    if summary.quarantined_records > 0 {
+                        task_health.record_quarantined(
+                            summary.quarantined_records,
+                            "records that do not match their thread were quarantined",
+                        );
+                    }
+                    task_health.record_materialized(
+                        materializer.last_applied_sequence(),
+                        materialize_lag_slo,
+                    );
+                    task_health.journal_bytes.store(
+                        directory_bytes(&task_journal_dir).unwrap_or_default(),
+                        Ordering::Release,
+                    );
+                }
+                Err(error) => {
+                    tracing::error!(
+                        error = %error,
+                        "recording materializer final drain failed"
+                    );
+                }
             }
         });
 
@@ -259,6 +295,7 @@ impl RecordingRuntime {
             .read()
             .ok()
             .and_then(|reason| reason.clone());
+        let (quarantined_records, last_quarantine) = self.inner.health.quarantine_state();
         RecordingHealthSnapshot {
             status,
             reason,
@@ -276,6 +313,8 @@ impl RecordingRuntime {
             materialize_lag_seconds: self.inner.health.materialize_lag_seconds(),
             pending_response_states: self.inner.pending_response_states.len(),
             materialize_lag_slo_seconds: self.inner.materialize_lag_slo_seconds,
+            quarantined_records,
+            last_quarantine,
         }
     }
 

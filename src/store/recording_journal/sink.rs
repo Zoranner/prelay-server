@@ -3,6 +3,7 @@ use futures::future::BoxFuture;
 
 use crate::{
     domain::activity::rollout::{RolloutStatus, TurnContext},
+    domain::activity::ActivityErrorCode,
     store::{
         recording_journal::{
             materializer::{MaterializeError, MaterializeSink},
@@ -20,7 +21,7 @@ use crate::{
         },
         storage::{
             ActivityRolloutMaterialization, CompletedStreamMaterialization, ProtocolAccess,
-            ResponseStateInsert, Storage,
+            RecoveredRollout, ResponseStateInsert, Storage,
         },
     },
 };
@@ -61,6 +62,49 @@ impl MaterializeSink for ActivityMaterializeSink {
                 pending_identities.resolve(&identity_id);
             }
             result
+        })
+    }
+
+    /// 隔离的记录不会再有后续物化机会：把活动收口成失败的 partial，
+    /// 并归还该身份的待物化欠账，避免身份清理被永久阻塞。
+    fn quarantine(
+        &self,
+        activity_id: &str,
+        identity_id: Option<&str>,
+        reason: &str,
+    ) -> BoxFuture<'static, Result<(), MaterializeError>> {
+        let storage = self.storage.clone();
+        let pending_identities = self.pending_identities.clone();
+        let activity_id = activity_id.to_string();
+        let identity_id = identity_id.map(str::to_string);
+        let error_message = format!("recording record could not be materialized: {reason}")
+            .chars()
+            .take(480)
+            .collect::<String>();
+        Box::pin(async move {
+            let update = RecoveredRollout {
+                activity_id: activity_id.clone(),
+                status: RolloutStatus::Partial,
+                http_status: None,
+                error_code: Some(ActivityErrorCode::ACTIVITY_ROLLOUT_INCOMPLETE.to_string()),
+                error_message: Some(error_message),
+                start_line: None,
+                end_line: None,
+                event_count: None,
+                byte_size: None,
+                sha256: None,
+            };
+            if let Err(error) = storage.recover_rollout_status(update).await {
+                tracing::warn!(
+                    error_code = error.code().as_str(),
+                    activity_id = %activity_id,
+                    "could not mark a quarantined activity as failed"
+                );
+            }
+            if let Some(identity_id) = identity_id {
+                pending_identities.resolve(&identity_id);
+            }
+            Ok(())
         })
     }
 }

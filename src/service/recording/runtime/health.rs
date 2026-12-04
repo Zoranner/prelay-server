@@ -44,6 +44,9 @@ pub(crate) struct RecordingHealthSnapshot {
     pub(crate) materialize_lag_seconds: u64,
     pub(crate) pending_response_states: usize,
     pub(crate) materialize_lag_slo_seconds: u64,
+    /// 已隔离（加密留档、不再物化）的记录数。隔离不影响记录服务可用性。
+    pub(crate) quarantined_records: u64,
+    pub(crate) last_quarantine: Option<String>,
 }
 
 pub(super) struct RuntimeHealth {
@@ -54,6 +57,8 @@ pub(super) struct RuntimeHealth {
     pub(super) committed_data_sequence: AtomicU64,
     pub(super) journal_bytes: AtomicU64,
     pub(super) pending_since: Mutex<Option<Instant>>,
+    pub(super) quarantined_records: AtomicU64,
+    pub(super) last_quarantine: RwLock<Option<String>>,
 }
 
 impl RuntimeHealth {
@@ -66,6 +71,8 @@ impl RuntimeHealth {
             committed_data_sequence: AtomicU64::new(0),
             journal_bytes: AtomicU64::new(0),
             pending_since: Mutex::new(None),
+            quarantined_records: AtomicU64::new(0),
+            last_quarantine: RwLock::new(None),
         }
     }
 
@@ -140,5 +147,27 @@ impl RuntimeHealth {
             .and_then(|pending_since| *pending_since)
             .map(|started_at| started_at.elapsed().as_secs())
             .unwrap_or_default()
+    }
+
+    /// 记录隔离是记录级失败，不改变服务可用性，因此只累计计数并保留最近原因。
+    pub(super) fn record_quarantined(&self, records: usize, reason: impl Into<String>) {
+        if records == 0 {
+            return;
+        }
+        self.quarantined_records
+            .fetch_add(records as u64, Ordering::AcqRel);
+        if let Ok(mut current) = self.last_quarantine.write() {
+            *current = Some(reason.into());
+        }
+    }
+
+    pub(super) fn quarantine_state(&self) -> (u64, Option<String>) {
+        let records = self.quarantined_records.load(Ordering::Acquire);
+        let reason = self
+            .last_quarantine
+            .read()
+            .ok()
+            .and_then(|reason| reason.clone());
+        (records, reason)
     }
 }

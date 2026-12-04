@@ -14,10 +14,13 @@ use crate::store::recording_journal::{
 
 use super::{open_writer, read_batches, test_cipher};
 
+mod quarantine;
+
 #[derive(Default)]
 struct SinkState {
     applied: Vec<String>,
     fail_on: Option<String>,
+    block_on: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -30,6 +33,10 @@ impl TestSink {
         self.state.lock().expect("sink state").fail_on = Some(record_id.into());
     }
 
+    fn block_on(&self, record_id: impl Into<String>) {
+        self.state.lock().expect("sink state").block_on = Some(record_id.into());
+    }
+
     fn applied(&self) -> Vec<String> {
         self.state.lock().expect("sink state").applied.clone()
     }
@@ -39,7 +46,15 @@ impl MaterializeSink for TestSink {
     fn apply(&self, record: RecordEnvelope) -> BoxFuture<'static, Result<(), MaterializeError>> {
         let state = Arc::clone(&self.state);
         Box::pin(async move {
-            let fail_on = state.lock().expect("sink state").fail_on.clone();
+            let (fail_on, block_on) = {
+                let state = state.lock().expect("sink state");
+                (state.fail_on.clone(), state.block_on.clone())
+            };
+            if block_on.as_deref() == Some(record.record_id.as_str()) {
+                return Err(MaterializeError::Blocked(
+                    "injected record conflict".to_string(),
+                ));
+            }
             if fail_on.as_deref() == Some(record.record_id.as_str()) {
                 return Err(MaterializeError::Sink("injected failure".to_string()));
             }
@@ -103,7 +118,8 @@ async fn applies_records_in_order_and_persists_a_checkpoint() {
         MaterializeSummary {
             batches: 1,
             applied_records: 2,
-            skipped_records: 0
+            skipped_records: 0,
+            quarantined_records: 0,
         }
     );
     assert_eq!(
@@ -284,31 +300,6 @@ async fn retries_the_whole_batch_after_a_mid_batch_sink_failure() {
     assert!(materializer
         .checkpoint()
         .is_some_and(|checkpoint| checkpoint.last_applied_sequence >= 2));
-}
-
-#[tokio::test]
-async fn malformed_logical_records_fail_before_advancing_the_checkpoint() {
-    let directory = tempdir().expect("temporary directory");
-    {
-        let mut writer = open_writer(directory.path(), 1024 * 1024);
-        writer
-            .append_and_commit(&[JournalRecord::new(
-                "activity-bad",
-                "turn_completed",
-                vec![b"not-json".to_vec()],
-            )])
-            .expect("append malformed record");
-    }
-    let sink = Arc::new(TestSink::default());
-    let mut materializer =
-        Materializer::open(directory.path(), Arc::clone(&sink)).expect("open materializer");
-    let error = materializer
-        .replay_all(&test_cipher())
-        .await
-        .expect_err("malformed record must fail");
-    assert!(matches!(error, MaterializeError::Journal(_)));
-    assert!(materializer.checkpoint().is_none());
-    assert!(sink.applied().is_empty());
 }
 
 #[tokio::test]
