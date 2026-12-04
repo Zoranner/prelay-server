@@ -7,22 +7,29 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-use super::{super::support::is_safe_path_segment, RolloutWriter};
+use super::{
+    super::support::{is_content_event, is_safe_path_segment},
+    RolloutWriter,
+};
 use crate::{
     domain::activity::rollout::{
-        RolloutError, RolloutStatus, SessionContext, TurnEvent, WindowEvent,
+        ConversationEvent, RolloutError, RolloutStatus, SessionContext, TurnEvent, WindowEvent,
     },
     store::rollout::RolloutStore,
 };
 
 impl RolloutStore {
     /// 只负责续写已有 turn；调用方必须通过 `finish_activity_turn` 获取完整包络摘要。
+    ///
+    /// 同时返回该 turn 已经落盘的响应内容事件：中断重放时调用方必须跳过这部分，
+    /// 否则会把同一批事件重复追加进线程文件。`None` 表示旧格式线程没有请求/响应
+    /// 分界，无法判断已写内容属于哪一侧，调用方只能在不需要补写事件时继续。
     pub(in crate::store::rollout) async fn resume_activity_turn(
         &self,
         identity_id: &str,
         session: &SessionContext,
         activity_id: &str,
-    ) -> Result<RolloutWriter, RolloutError> {
+    ) -> Result<(RolloutWriter, Option<Vec<ConversationEvent>>), RolloutError> {
         if !is_safe_path_segment(identity_id) {
             return Err(RolloutError::InvalidPath(format!(
                 "identity id is not a safe path segment: {identity_id}"
@@ -85,7 +92,8 @@ impl RolloutStore {
         let thread_relative = format!("{identity_id}/{}.jsonl", session.thread_id);
         let thread_path = self.checked_absolute_path(&thread_relative)?;
         let index_path = self.checked_absolute_path(&format!("{thread_relative}.index"))?;
-        Ok(RolloutWriter {
+        let written = written_response_events(events, turn_index);
+        let writer = RolloutWriter {
             activity_id: activity_id.to_string(),
             thread_id: session.thread_id.clone(),
             window_id,
@@ -116,8 +124,36 @@ impl RolloutStore {
             cache: Arc::clone(&self.cache),
             status: RolloutStatus::Writing,
             finished: false,
-        })
+        };
+        Ok((writer, written))
     }
+}
+
+/// 返回 turn 头部之后已经落盘的响应内容事件。
+///
+/// `begin_at` 写完 turn 头与请求事件后必定写入一条 `context` 事件，所以 turn 之后的
+/// 第一条 `context` 就是请求区的结束位置；它之后到下一个 turn 之前的内容事件才属于
+/// 响应。找不到这条分界时返回 `None`：调用方只能在无需补写事件时继续，否则必须
+/// 拒绝猜测，避免把请求事件当成已写响应事件而跳过补写。
+fn written_response_events(
+    events: &[ConversationEvent],
+    turn_index: usize,
+) -> Option<Vec<ConversationEvent>> {
+    let mut boundary = false;
+    let mut written = Vec::new();
+    for event in events.iter().skip(turn_index + 1) {
+        if event.event_type == "turn" {
+            break;
+        }
+        if !boundary {
+            boundary = event.event_type == "context";
+            continue;
+        }
+        if is_content_event(&event.event_type) {
+            written.push(event.clone());
+        }
+    }
+    boundary.then_some(written)
 }
 
 impl RolloutWriter {

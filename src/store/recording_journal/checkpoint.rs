@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
+use super::layout::sync_directory;
 use super::JournalError;
 
 const CHECKPOINT_FILE: &str = "checkpoint.json";
@@ -41,6 +42,7 @@ impl JournalCheckpoint {
         temporary
             .persist(root.join(CHECKPOINT_FILE))
             .map_err(|error| JournalError::Io(error.error))?;
+        sync_directory(root)?;
         Ok(())
     }
 

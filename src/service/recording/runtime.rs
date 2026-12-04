@@ -11,17 +11,18 @@ use tokio::{sync::oneshot, task::JoinHandle};
 
 use crate::store::{
     recording_journal::{
-        ActivityMaterializeSink, GroupCommitHandle, GroupCommitter, JournalCipher, JournalRecord,
-        Materializer, PendingResponseStates, RecordEnvelope, RecordingJournalWriter,
+        ActivityMaterializeSink, GroupCommitHandle, GroupCommitter, JournalCipher, Materializer,
+        PendingResponseStates, RecordingJournalWriter,
     },
     rollout::RolloutStore,
-    storage::{MasterKey, ResponseState, Storage},
+    storage::{MasterKey, Storage},
 };
 
 const RESPONSE_STATE_CACHE_MAX_ENTRIES: usize = 10_000;
 const MATERIALIZER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 const JOURNAL_BYTES_REFRESH: Duration = Duration::from_secs(1);
 
+mod commit;
 mod config;
 mod error;
 mod health;
@@ -32,7 +33,6 @@ pub(crate) use config::RecordingRuntimeConfig;
 pub(crate) use error::RecordingRuntimeError;
 use health::RuntimeHealth;
 pub(crate) use health::{RecordingHealthSnapshot, RecordingHealthStatus};
-use pending::pending_response_state;
 use retry::retry_delay;
 
 #[derive(Clone)]
@@ -101,15 +101,29 @@ impl RecordingRuntime {
         ));
         let mut materializer = Materializer::open(&config.journal_dir, Arc::clone(&sink))
             .map_err(|error| RecordingRuntimeError::Materializer(error.to_string()))?;
-        let replay = materializer
-            .replay_all(&cipher)
-            .await
-            .map_err(|error| RecordingRuntimeError::Materializer(error.to_string()))?;
-        if replay.applied_records > 0 {
+        // Startup must not expose an incomplete view: a single bounded replay pass can
+        // leave committed records behind when the WAL backlog exceeds the read budget.
+        // Drain every pass before the HTTP router is allowed to start.
+        let mut applied_records = 0;
+        let mut skipped_records = 0;
+        let mut batches = 0;
+        loop {
+            let replay = materializer
+                .replay_all(&cipher)
+                .await
+                .map_err(|error| RecordingRuntimeError::Materializer(error.to_string()))?;
+            applied_records += replay.applied_records;
+            skipped_records += replay.skipped_records;
+            batches += replay.batches;
+            if replay.applied_records == 0 {
+                break;
+            }
+        }
+        if applied_records > 0 {
             tracing::info!(
-                applied_records = replay.applied_records,
-                skipped_records = replay.skipped_records,
-                batches = replay.batches,
+                applied_records,
+                skipped_records,
+                batches,
                 "replayed committed recording journal at startup"
             );
         }
@@ -229,81 +243,6 @@ impl RecordingRuntime {
                 committer: Mutex::new(Some(committer)),
             }),
         })
-    }
-
-    pub(crate) async fn commit_envelope(
-        &self,
-        envelope: RecordEnvelope,
-    ) -> Result<(), RecordingRuntimeError> {
-        self.preflight()?;
-        let pending_state = pending_response_state(&envelope);
-        if let Some(state) = pending_state.as_ref() {
-            if self.inner.pending_response_states.len()
-                >= self.inner.response_state_cache_max_entries
-                && self
-                    .inner
-                    .pending_response_states
-                    .get(&state.identity_id, &state.response_id)
-                    .is_none()
-            {
-                self.inner
-                    .health
-                    .set_degraded("recording response state cache is full");
-                return Err(RecordingRuntimeError::Capacity(
-                    "recording response state cache is full".to_string(),
-                ));
-            }
-        }
-        let record = JournalRecord::from_envelope(envelope, self.inner.chunk_bytes)?;
-        if let Some(state) = pending_state.as_ref() {
-            self.inner.pending_response_states.insert(state.clone());
-        }
-        let commit = self.inner.commit.clone();
-        let timeout = self.inner.commit_timeout;
-        let receipt = tokio::task::spawn_blocking(move || {
-            commit.submit_blocking(vec![record])?.wait_timeout(timeout)
-        })
-        .await;
-        let receipt = match receipt {
-            Ok(Ok(receipt)) => receipt,
-            Ok(Err(error)) => {
-                if let Some(state) = pending_state.as_ref() {
-                    self.inner
-                        .pending_response_states
-                        .remove(&state.identity_id, &state.response_id);
-                }
-                tracing::error!(error = %error, "recording journal commit failed");
-                self.inner.commit.mark_unhealthy(&error.to_string());
-                self.inner
-                    .health
-                    .set_blocked("recording journal commit failed");
-                return Err(RecordingRuntimeError::from(error));
-            }
-            Err(error) => {
-                if let Some(state) = pending_state.as_ref() {
-                    self.inner
-                        .pending_response_states
-                        .remove(&state.identity_id, &state.response_id);
-                }
-                self.inner.health.set_blocked("recording worker failed");
-                return Err(RecordingRuntimeError::Worker(error.to_string()));
-            }
-        };
-        self.inner
-            .health
-            .durable_sequence
-            .store(receipt.durable_sequence, Ordering::Release);
-        self.inner.health.record_commit(receipt.last_sequence);
-        Ok(())
-    }
-    pub(crate) fn pending_response_state(
-        &self,
-        identity_id: &str,
-        response_id: &str,
-    ) -> Option<ResponseState> {
-        self.inner
-            .pending_response_states
-            .get(identity_id, response_id)
     }
 
     pub(crate) fn health_snapshot(&self) -> RecordingHealthSnapshot {

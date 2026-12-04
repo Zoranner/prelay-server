@@ -143,6 +143,18 @@ fn segment_prefix(node_id: &str) -> String {
     format!("{SEGMENT_PREFIX}{node_id}-")
 }
 
+pub(super) fn sync_directory(path: &Path) -> Result<(), JournalError> {
+    #[cfg(unix)]
+    {
+        File::open(path)?.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
 fn write_new_file_atomically(path: &Path, contents: &[u8]) -> Result<(), JournalError> {
     let parent = path.parent().ok_or_else(|| {
         JournalError::InvalidLayout(format!("path has no parent: {}", path.display()))
@@ -163,6 +175,7 @@ fn write_new_file_atomically(path: &Path, contents: &[u8]) -> Result<(), Journal
         file.sync_all()?;
         drop(file);
         fs::rename(&temporary, path)?;
+        sync_directory(parent)?;
         Ok::<(), JournalError>(())
     })();
     if result.is_err() {

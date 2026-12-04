@@ -7,6 +7,8 @@ use std::{
 use chrono::Utc;
 use futures::future::BoxFuture;
 
+use crate::domain::activity::rollout::RolloutError;
+
 use super::{
     checkpoint::JournalCheckpoint,
     cipher::JournalCipher,
@@ -28,6 +30,7 @@ const DEFAULT_REPLAY_BUDGET_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) enum MaterializeError {
     Journal(JournalError),
     InvalidBatch(String),
+    Blocked(String),
     Sink(String),
 }
 
@@ -38,6 +41,7 @@ impl fmt::Display for MaterializeError {
             Self::InvalidBatch(message) => {
                 write!(formatter, "invalid materialize batch: {message}")
             }
+            Self::Blocked(message) => write!(formatter, "materialization blocked: {message}"),
             Self::Sink(message) => write!(formatter, "materialize sink failed: {message}"),
         }
     }
@@ -47,7 +51,7 @@ impl std::error::Error for MaterializeError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Journal(error) => Some(error),
-            Self::InvalidBatch(_) | Self::Sink(_) => None,
+            Self::InvalidBatch(_) | Self::Blocked(_) | Self::Sink(_) => None,
         }
     }
 }
@@ -60,7 +64,21 @@ impl From<JournalError> for MaterializeError {
 
 impl MaterializeError {
     pub(crate) fn is_blocking(&self) -> bool {
-        matches!(self, Self::Journal(_) | Self::InvalidBatch(_))
+        matches!(
+            self,
+            Self::Journal(_) | Self::InvalidBatch(_) | Self::Blocked(_)
+        )
+    }
+
+    /// 只有可重试的 I/O 错误才继续留在 Degraded 重试；
+    /// 路径冲突、序列化失败和半写 turn 无法对齐都属于需要人工介入的阻断状态。
+    pub(crate) fn from_rollout(error: RolloutError) -> Self {
+        match error {
+            RolloutError::Io(_) | RolloutError::PartialLine { .. } => Self::Sink(error.to_string()),
+            RolloutError::Serialize(_) | RolloutError::InvalidPath(_) => {
+                Self::Blocked(error.to_string())
+            }
+        }
     }
 }
 

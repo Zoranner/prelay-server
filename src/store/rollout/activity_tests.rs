@@ -193,33 +193,6 @@ async fn materializing_a_completed_turn_twice_does_not_append_it_twice() {
         1
     );
 }
-
-#[tokio::test]
-async fn refuses_to_materialize_over_an_incomplete_turn() {
-    let root = tempfile::tempdir().expect("temp rollout root");
-    let store = RolloutStore::new(root.path().to_path_buf());
-    let session = session("thread-materialize");
-    let writer = store
-        .begin_at(
-            "identity-1",
-            &session,
-            turn("activity-materialize"),
-            "2026-11-17T12:00:00.000+08:00".to_string(),
-            vec![TimedContentDraft::new(
-                "2026-11-17T12:00:00.100+08:00",
-                message(EventPhase::Request, "hello"),
-            )],
-        )
-        .await
-        .expect("begin incomplete turn");
-    drop(writer);
-
-    assert!(store
-        .materialize_completed_turn("identity-1", completed_materialization())
-        .await
-        .is_err());
-}
-
 #[tokio::test]
 async fn materializing_a_started_turn_twice_does_not_duplicate_request_events() {
     let root = tempfile::tempdir().expect("temp rollout root");
@@ -421,4 +394,5 @@ async fn an_unreadable_turn_end_from_another_turn_does_not_break_the_lookup() {
     assert_eq!(found.status, RolloutStatus::Completed);
 }
 
+mod resume;
 mod turn_end;

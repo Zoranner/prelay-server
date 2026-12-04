@@ -2,9 +2,8 @@ use sea_orm::{DbBackend, MockDatabase};
 use serde_json::json;
 use tempfile::tempdir;
 
-use super::{
-    pending_response_state, RecordingHealthStatus, RecordingRuntime, RecordingRuntimeConfig,
-};
+use super::{RecordingHealthStatus, RecordingRuntime, RecordingRuntimeConfig};
+use crate::service::recording::runtime::pending::pending_response_state;
 use crate::{
     domain::{activity::SessionContext, stats::ActivityInsert},
     store::{

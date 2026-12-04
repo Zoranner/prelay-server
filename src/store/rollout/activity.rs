@@ -1,9 +1,12 @@
 use super::{
-    read::ThreadEvents, ActivityTurn, CompletedTurnMaterialization, FinishedTurnMaterialization,
-    RolloutStore, StartedTurnMaterialization,
+    read::ThreadEvents,
+    support::{draft_event_parts, event_identity},
+    ActivityTurn, CompletedTurnMaterialization, FinishedTurnMaterialization, RolloutStore,
+    RolloutWriter, StartedTurnMaterialization, TimedContentDraft,
 };
 use crate::domain::activity::rollout::{
-    ConversationEvent, RolloutError, RolloutStatus, RolloutSummary, TurnEndEvent, WindowEvent,
+    ConversationEvent, RolloutError, RolloutStatus, RolloutSummary, SessionContext, TurnEndEvent,
+    WindowEvent,
 };
 
 /// 结束某个 turn 的 `turn_end` 及其在文件中的行号。
@@ -184,12 +187,26 @@ impl RolloutStore {
         if let Some(existing) =
             self.find_activity_turn(identity_id, &session.thread_id, &activity_id)?
         {
-            if !existing.complete {
-                return Err(RolloutError::InvalidPath(format!(
-                    "activity turn {activity_id} is incomplete and requires recovery"
-                )));
+            if existing.complete {
+                return Ok(existing.summary(activity_id));
             }
-            return Ok(existing.summary(activity_id));
+            // 上一次物化写完 turn 头之后中断：重放时只能补写尚未落盘的事件，
+            // 否则线程文件会出现重复内容，摘要的行数、字节数和哈希也随之漂移。
+            return self
+                .resume_and_finish(
+                    identity_id,
+                    &session,
+                    &activity_id,
+                    response_events,
+                    TurnFinish {
+                        status,
+                        http_status,
+                        error_code,
+                        error_message,
+                        finished_at: &finished_at,
+                    },
+                )
+                .await;
         }
 
         let mut writer = self
@@ -263,16 +280,45 @@ impl RolloutStore {
         if existing.complete {
             return Ok(existing.summary(activity_id));
         }
-        let mut writer = self
-            .resume_activity_turn(identity_id, &session, &activity_id)
+        self.resume_and_finish(
+            identity_id,
+            &session,
+            &activity_id,
+            response_events,
+            TurnFinish {
+                status,
+                http_status,
+                error_code,
+                error_message,
+                finished_at: &finished_at,
+            },
+        )
+        .await
+    }
+
+    /// 续写一个未完成的 turn：只补写尚未落盘的响应事件，再写入 `turn_end`。
+    async fn resume_and_finish(
+        &self,
+        identity_id: &str,
+        session: &SessionContext,
+        activity_id: &str,
+        response_events: Vec<TimedContentDraft>,
+        finish: TurnFinish<'_>,
+    ) -> Result<RolloutSummary, RolloutError> {
+        let (mut writer, written) = self
+            .resume_activity_turn(identity_id, session, activity_id)
             .await?;
-        for event in response_events {
-            writer.append_content_at(event.draft, &event.observed_at)?;
-        }
-        writer.finish_with_at(status, http_status, error_code, error_message, &finished_at)?;
+        append_missing_response_events(&mut writer, written.as_deref(), response_events)?;
+        writer.finish_with_at(
+            finish.status,
+            finish.http_status,
+            finish.error_code,
+            finish.error_message,
+            finish.finished_at,
+        )?;
         drop(writer);
         let completed = self
-            .find_activity_turn(identity_id, &session.thread_id, &activity_id)?
+            .find_activity_turn(identity_id, &session.thread_id, activity_id)?
             .ok_or_else(|| {
                 RolloutError::InvalidPath("finished turn was not written to the thread".to_string())
             })?;
@@ -281,6 +327,57 @@ impl RolloutStore {
                 "finished turn is missing turn_end".to_string(),
             ));
         }
-        Ok(completed.summary(activity_id))
+        Ok(completed.summary(activity_id.to_string()))
     }
+}
+
+/// 结束一个 turn 所需的收尾信息。
+struct TurnFinish<'a> {
+    status: RolloutStatus,
+    http_status: Option<u16>,
+    error_code: Option<String>,
+    error_message: Option<String>,
+    finished_at: &'a str,
+}
+
+/// 只补写记录里尚未落盘的响应事件。
+///
+/// 已经落盘的部分必须与记录逐条一致：中断只可能截断在某个事件之后，
+/// 一旦发现事件内容不同或文件里多出记录没有的事件，就无法判断续写位置，
+/// 交给上层按不可重试的错误处理，不能继续猜。
+fn append_missing_response_events(
+    writer: &mut RolloutWriter,
+    written: Option<&[ConversationEvent]>,
+    events: Vec<TimedContentDraft>,
+) -> Result<(), RolloutError> {
+    let written = match written {
+        Some(written) => written,
+        None if events.is_empty() => return Ok(()),
+        None => {
+            return Err(RolloutError::InvalidPath(
+                "activity turn has no request/response boundary to resume from".to_string(),
+            ))
+        }
+    };
+    if written.len() > events.len() {
+        return Err(RolloutError::InvalidPath(format!(
+            "activity turn has {} written content events but the record carries {}",
+            written.len(),
+            events.len()
+        )));
+    }
+    for (index, existing) in written.iter().enumerate() {
+        let (event_type, payload) = draft_event_parts(&events[index].draft)?;
+        let recorded = event_identity(&event_type, &payload)?;
+        let persisted = event_identity(&existing.event_type, &existing.payload)?;
+        if recorded != persisted {
+            return Err(RolloutError::InvalidPath(format!(
+                "activity turn content event {index} does not match the record"
+            )));
+        }
+    }
+    for event in events.into_iter().skip(written.len()) {
+        writer.append_content_at(event.draft, &event.observed_at)?;
+    }
+    Ok(())
 }

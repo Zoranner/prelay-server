@@ -151,7 +151,7 @@ async fn apply_turn_completed(
             },
         )
         .await
-        .map_err(|error| MaterializeError::Sink(error.to_string()))?;
+        .map_err(MaterializeError::from_rollout)?;
     storage
         .upsert_activity_with_rollout_at(ActivityRolloutMaterialization {
             identity_id: envelope.identity_id.clone(),
@@ -206,7 +206,7 @@ async fn apply_turn_started(
             },
         )
         .await
-        .map_err(|error| MaterializeError::Sink(error.to_string()))?;
+        .map_err(MaterializeError::from_rollout)?;
     // rollout 的 turn_end 只能说明线程文件写过结束标记，不能证明活动行已经落库：
     // 上一次物化可能刚写完 turn_end 就中断。这里始终按幂等 upsert 补齐活动行。
     let summary = started.summary(envelope.activity_id.clone());
@@ -260,7 +260,7 @@ async fn apply_turn_finished(
             },
         )
         .await
-        .map_err(|error| MaterializeError::Sink(error.to_string()))?;
+        .map_err(MaterializeError::from_rollout)?;
     storage
         .complete_stream_activity_with_rollout_at(CompletedStreamMaterialization {
             identity_id: envelope.identity_id.clone(),
