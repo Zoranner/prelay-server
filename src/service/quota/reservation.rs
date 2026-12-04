@@ -246,11 +246,34 @@ impl Drop for ReservationGuard {
         if !self.active {
             return;
         }
+
+        let settle = self.settle_on_drop && self.tokens > 0;
+        let sequence = self
+            .reservations
+            .durable_sequence
+            .as_ref()
+            .map(|value| value.load(Ordering::Acquire))
+            .unwrap_or(0);
+        let expires_at = if !settle || sequence > 0 || self.reservations.pending_ttl.is_zero() {
+            None
+        } else {
+            Some(Instant::now() + self.reservations.pending_ttl)
+        };
+        let record_pending = settle && (sequence > 0 || expires_at.is_some());
+
+        // Keep the held and pending locks together. Releasing held first creates a window
+        // where a concurrent reservation sees neither the in-flight nor the pending usage.
         let mut held = self
             .reservations
             .held
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut pending = record_pending.then(|| {
+            self.reservations
+                .pending
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+        });
         for key in &self.keys {
             if let Some(value) = held.get_mut(key) {
                 *value -= self.tokens;
@@ -259,27 +282,7 @@ impl Drop for ReservationGuard {
                 }
             }
         }
-        drop(held);
-        if self.settle_on_drop && self.tokens > 0 {
-            let sequence = self
-                .reservations
-                .durable_sequence
-                .as_ref()
-                .map(|value| value.load(Ordering::Acquire))
-                .unwrap_or(0);
-            let expires_at = if sequence > 0 || self.reservations.pending_ttl.is_zero() {
-                None
-            } else {
-                Some(Instant::now() + self.reservations.pending_ttl)
-            };
-            if sequence == 0 && expires_at.is_none() {
-                return;
-            }
-            let mut pending = self
-                .reservations
-                .pending
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(pending) = pending.as_mut() {
             for key in &self.keys {
                 let entry = pending.entry(key.clone()).or_insert(PendingUsage {
                     tokens: 0,
