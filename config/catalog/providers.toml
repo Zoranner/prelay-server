@@ -12,9 +12,6 @@ protocols = [
 ]
 language_models = [
   "gpt-6-luna",
-  "gpt-6-sol",
-  "gpt-6-astra",
-  "gpt-6.1-sol",
 ]
 image_generation_models = [
   "gpt-image-1",
@@ -51,7 +48,7 @@ rating = "AA"
 auth_scheme = "bearer"
 base_url = "https://open.bigmodel.cn/api/v1"
 protocols = ["chat_completions", "responses"]
-language_models = ["glm-5.3", "glm-5.3-flash"]
+language_models = ["glm-5.4", "glm-5.3-flash"]
 
 [providers.quota]
 adapter = "glm_coding_plan"
@@ -67,7 +64,8 @@ auth_scheme = "bearer"
 base_url = "https://api.kimi.com/coding/v1"
 protocols = ["chat_completions", "responses"]
 language_models = [
-  "k3",
+  "k3.1-pro",
+  "k3.1-pro-highspeed",
 ]
 
 [providers.quota]
@@ -83,7 +81,7 @@ rating = "AA"
 auth_scheme = "bearer"
 base_url = "https://api.minimax.cn/v1"
 protocols = ["chat_completions", "responses"]
-language_models = ["MiniMax-M3"]
+language_models = ["MiniMax-M4", "MiniMax-M3.1-Flash"]
 
 [providers.quota]
 adapter = "minimax_plan"
@@ -99,18 +97,19 @@ auth_scheme = "bearer"
 base_url = "https://api.commandcode.ai/provider/v1"
 protocols = ["chat_completions", "responses"]
 language_models = [
-  "gpt-6-astra",
   "gpt-6-luna",
-  "gpt-6-sol",
-  "gpt-6.1-sol",
+  "gpt-6.2-astra",
+  "gpt-6.2-sol",
+  "gpt-6.1-terra",
   "deepseek-flash",
   "deepseek-v4-pro",
-  "qwen3.8-max",
+  "qwen4-max",
   "qwen3.8-flash",
-  "k3",
-  "glm-5.3",
+  "k3.1-pro",
+  "glm-5.4",
   "glm-5.3-flash",
-  "MiniMax-M3",
+  "MiniMax-M4",
+  "MiniMax-M3.1-Flash",
 ]
 
 [providers.quota]
@@ -122,12 +121,13 @@ timeout_secs = 8
 [providers.upstream_model_names]
 deepseek-flash = "deepseek/deepseek-v4.1-flash"
 deepseek-v4-pro = "deepseek/deepseek-v4-pro"
-"qwen3.8-max" = "Qwen/Qwen3.8-Max"
+"qwen4-max" = "Qwen/Qwen4-Max"
 "qwen3.8-flash" = "Qwen/Qwen3.8-Flash"
-k3 = "moonshotai/Kimi-K3"
-"glm-5.3" = "zai-org/GLM-5.3"
+"k3.1-pro" = "moonshotai/Kimi-K3.1-Pro"
+"glm-5.4" = "zai-org/GLM-5.4"
 "glm-5.3-flash" = "z-ai/glm-5.3-flash"
-MiniMax-M3 = "MiniMaxAI/MiniMax-M3"
+MiniMax-M4 = "minimax/minimax-m4"
+"MiniMax-M3.1-Flash" = "minimax/minimax-m3.1-flash"
 
 [[providers]]
 id = "opencode_go"
@@ -140,12 +140,13 @@ language_models = [
   "gpt-6-luna",
   "deepseek-flash",
   "deepseek-v4-pro",
-  "qwen3.8-max",
+  "qwen4-max",
   "qwen3.8-flash",
-  "k3",
-  "glm-5.3",
+  "k3.1-pro",
+  "glm-5.4",
   "glm-5.3-flash",
-  "MiniMax-M3",
+  "MiniMax-M4",
+  "MiniMax-M3.1-Flash",
 ]
 
 [providers.quota]
@@ -160,5 +161,6 @@ x-opencode-session = { source = "session_id" }
 
 [providers.upstream_model_names]
 deepseek-flash = "deepseek-v4.1-flash"
-k3 = "kimi-k3"
-MiniMax-M3 = "minimax-m3"
+"k3.1-pro" = "kimi-k3.1-pro"
+MiniMax-M4 = "minimax-m4"
+"MiniMax-M3.1-Flash" = "minimax-m3.1-flash"

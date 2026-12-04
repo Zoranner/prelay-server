@@ -279,12 +279,13 @@ fn deployment_catalog_configures_opencode_go() {
             "gpt-6-luna",
             "deepseek-flash",
             "deepseek-v4-pro",
-            "qwen3.8-max",
+            "qwen4-max",
             "qwen3.8-flash",
-            "k3",
-            "glm-5.3",
+            "k3.1-pro",
+            "glm-5.4",
             "glm-5.3-flash",
-            "MiniMax-M3",
+            "MiniMax-M4",
+            "MiniMax-M3.1-Flash",
         ]
     );
     assert_eq!(
@@ -292,12 +293,16 @@ fn deployment_catalog_configures_opencode_go() {
         "deepseek-v4.1-flash"
     );
     assert_eq!(
-        catalog.provider_upstream_model("opencode_go", "k3"),
-        "kimi-k3"
+        catalog.provider_upstream_model("opencode_go", "k3.1-pro"),
+        "kimi-k3.1-pro"
     );
     assert_eq!(
-        catalog.provider_upstream_model("opencode_go", "MiniMax-M3"),
-        "minimax-m3"
+        catalog.provider_upstream_model("opencode_go", "MiniMax-M4"),
+        "minimax-m4"
+    );
+    assert_eq!(
+        catalog.provider_upstream_model("opencode_go", "MiniMax-M3.1-Flash"),
+        "minimax-m3.1-flash"
     );
 }
 
