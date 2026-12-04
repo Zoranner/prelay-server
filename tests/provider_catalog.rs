@@ -49,6 +49,29 @@ fn loads_the_deployment_catalog() {
 }
 
 #[test]
+fn deployment_catalog_uses_dedicated_gpt_instruction_templates() {
+    let catalog =
+        ProviderCatalog::load(Path::new("config/catalog")).expect("load deployment catalog");
+
+    for model_id in [
+        "gpt-6-luna",
+        "gpt-6.2-astra",
+        "gpt-6.2-sol",
+        "gpt-6.1-terra",
+    ] {
+        let model = catalog.language_model(model_id).expect("gpt model");
+        let template =
+            fs::read_to_string(format!("config/catalog/models/instructions/{model_id}.md"))
+                .expect("instruction template");
+        assert_eq!(
+            model.base_instructions.as_deref(),
+            Some(template.as_str()),
+            "{model_id} should use its dedicated instruction template"
+        );
+    }
+}
+
+#[test]
 fn deployment_catalog_excludes_retired_gpt_5_6_models() {
     let catalog =
         ProviderCatalog::load(Path::new("config/catalog")).expect("load deployment catalog");
