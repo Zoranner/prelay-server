@@ -28,6 +28,10 @@ fn session(thread_id: &str) -> SessionContext {
     SessionContext::new(thread_id)
 }
 
+fn current_path(identity_id: &str, thread_id: &str) -> String {
+    super::thread_path(identity_id, thread_id)
+}
+
 #[tokio::test]
 async fn only_appends_the_new_tail_of_a_thread_history() {
     let root = tempfile::tempdir().expect("temp rollout root");
@@ -68,7 +72,7 @@ async fn only_appends_the_new_tail_of_a_thread_history() {
         .expect("finish second activity");
 
     let events = store
-        .read_events("identity-1/thread-history.jsonl")
+        .read_events(&current_path("identity-1", "thread-history"))
         .expect("read thread events");
     let contents = events
         .iter()
@@ -125,7 +129,7 @@ async fn generation_change_writes_a_new_window_and_keeps_content() {
         .expect("finish compacted window");
 
     let events = store
-        .read_events("identity-1/thread-compact.jsonl")
+        .read_events(&current_path("identity-1", "thread-compact"))
         .expect("read compacted thread");
     let windows = events
         .iter()
@@ -182,10 +186,22 @@ async fn isolates_threads_identities_and_activity_line_ranges() {
         .finish(RolloutStatus::Completed)
         .expect("finish other identity");
 
-    assert_ne!(a_summary.relative_path, "identity-1/thread-b.jsonl");
-    assert!(root.path().join("identity-1/thread-a.jsonl").exists());
-    assert!(root.path().join("identity-1/thread-b.jsonl").exists());
-    assert!(root.path().join("identity-2/thread-a.jsonl").exists());
+    assert_ne!(
+        a_summary.relative_path,
+        current_path("identity-1", "thread-b")
+    );
+    assert!(root
+        .path()
+        .join(current_path("identity-1", "thread-a"))
+        .exists());
+    assert!(root
+        .path()
+        .join(current_path("identity-1", "thread-b"))
+        .exists());
+    assert!(root
+        .path()
+        .join(current_path("identity-2", "thread-a"))
+        .exists());
     let slice = store
         .read_slice(
             &a_summary.relative_path,
@@ -216,7 +232,9 @@ async fn repairs_an_incomplete_tail_before_appending() {
         .finish(RolloutStatus::Completed)
         .expect("finish first activity");
 
-    let path = root.path().join("identity-1/thread-partial.jsonl");
+    let path = root
+        .path()
+        .join(current_path("identity-1", "thread-partial"));
     let mut file = std::fs::OpenOptions::new()
         .append(true)
         .open(&path)
@@ -242,7 +260,7 @@ async fn repairs_an_incomplete_tail_before_appending() {
         .expect("finish second activity");
 
     let events = store
-        .read_events("identity-1/thread-partial.jsonl")
+        .read_events(&current_path("identity-1", "thread-partial"))
         .expect("read the repaired thread");
     let contents = events
         .iter()
@@ -288,7 +306,9 @@ async fn starts_a_recovered_segment_when_a_complete_line_is_corrupt() {
         .finish(RolloutStatus::Completed)
         .expect("finish first activity");
 
-    let base_path = root.path().join("identity-1/thread-corrupt.jsonl");
+    let base_path = root
+        .path()
+        .join(current_path("identity-1", "thread-corrupt"));
     let mut file = std::fs::OpenOptions::new()
         .append(true)
         .open(&base_path)

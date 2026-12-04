@@ -13,6 +13,7 @@ mod provider_validation;
 mod provider_views;
 mod provider_visibility;
 mod response_states;
+mod rollout_layout;
 mod rollout_recovery;
 mod rollouts;
 mod sessions;

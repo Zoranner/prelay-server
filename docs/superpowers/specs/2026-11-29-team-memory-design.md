@@ -47,7 +47,7 @@ Prelay 按线程保存会话内容 JSONL，`activity_rollouts` 记录线程、�
 
 ### 会话与活动
 
-会话内容继续使用每线程一份 append-only JSONL，路径为 `data/sessions/<identity_id>/<thread_id>.jsonl`。`activity_rollouts` 保存线程、活动、窗口、行号和校验信息。
+会话内容继续使用每线程一份 append-only JSONL，路径为 `data/sessions/<identity_id>/<YYYY>/<MM>/<DD>/<thread_id>.jsonl`，日期取线程首次创建时间。`activity_rollouts` 保存线程、活动、窗口、行号和校验信息。
 
 记忆抽取以 turn 为单位，使用 `RolloutFile::memory_events()` 读取内容事件，使用 `context_refs_for_turn()` 确定模型当轮实际看到的上下文。历史重放不重复抽取。
 

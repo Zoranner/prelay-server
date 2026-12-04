@@ -90,7 +90,10 @@ async fn appends_events_to_one_thread_file_with_turn_end() {
         .finish(RolloutStatus::Completed)
         .expect("finish rollout");
 
-    assert_eq!(summary.relative_path, "identity-1/thread-1.jsonl");
+    assert_eq!(
+        summary.relative_path,
+        super::thread_path("identity-1", "thread-1")
+    );
     assert_eq!(summary.thread_id, "thread-1");
     assert_eq!(summary.start_line, 1);
     assert_eq!(summary.end_line, 7);
@@ -140,6 +143,61 @@ async fn preserves_content_larger_than_the_old_64k_limit() {
     assert_eq!(message.payload["content"], json!(large));
     assert!(summary.byte_size > 1024 * 1024);
     assert_eq!(summary.event_count, 5);
+}
+
+#[tokio::test]
+async fn keeps_a_cross_day_continuation_in_the_creation_directory() {
+    let root = tempfile::tempdir().expect("temp rollout root");
+    let store = RolloutStore::new(root.path().to_path_buf());
+    let session = session("thread-cross-day");
+    let mut first = store
+        .begin_at(
+            "identity-1",
+            &session,
+            test_meta("activity-before-midnight", "thread-cross-day"),
+            "2026-12-03T23:59:00.000+08:00".to_string(),
+            vec![TimedContentDraft::new(
+                "2026-12-03T23:59:00.000+08:00",
+                message(EventPhase::Request, json!("before")),
+            )],
+        )
+        .await
+        .expect("begin before midnight");
+    let first_summary = first
+        .finish(RolloutStatus::Completed)
+        .expect("finish before midnight");
+    let mut second = store
+        .begin_at(
+            "identity-1",
+            &session,
+            test_meta("activity-after-midnight", "thread-cross-day"),
+            "2026-12-04T00:01:00.000+08:00".to_string(),
+            vec![TimedContentDraft::new(
+                "2026-12-04T00:01:00.000+08:00",
+                message(EventPhase::Request, json!("after")),
+            )],
+        )
+        .await
+        .expect("begin after midnight");
+    let second_summary = second
+        .finish(RolloutStatus::Completed)
+        .expect("finish after midnight");
+
+    assert_eq!(
+        first_summary.relative_path,
+        "identity-1/2026/12/03/thread-cross-day.jsonl"
+    );
+    assert_eq!(second_summary.relative_path, first_summary.relative_path);
+    let events = store
+        .read_events(&first_summary.relative_path)
+        .expect("read cross-day thread");
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event_type == "turn")
+            .count(),
+        2
+    );
 }
 
 #[tokio::test]

@@ -144,10 +144,10 @@ async fn invalidates_an_old_index_and_rebuilds_it() {
         )
         .await
         .expect("begin indexed thread");
-    writer
+    let summary = writer
         .finish(RolloutStatus::Completed)
         .expect("finish indexed thread");
-    let index_path = store.absolute_path("identity-1/thread-index-version.jsonl.index");
+    let index_path = store.absolute_path(&format!("{}.index", summary.relative_path));
     let mut index = serde_json::from_slice::<Value>(&fs::read(&index_path).expect("read index"))
         .expect("parse index");
     index["version"] = json!(2);
@@ -159,7 +159,7 @@ async fn invalidates_an_old_index_and_rebuilds_it() {
 
     let restarted = RolloutStore::new(root.path().to_path_buf());
     let loaded = restarted
-        .resolve_thread_source("identity-1", "thread-index-version")
+        .resolve_thread_source("identity-1", "thread-index-version", &summary.relative_path)
         .expect("load old-index thread");
     assert!(matches!(loaded, ThreadSource::Loaded(_, _)));
     let rebuilt =

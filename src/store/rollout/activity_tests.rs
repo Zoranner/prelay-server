@@ -30,6 +30,10 @@ fn message(phase: EventPhase, content: &str) -> ContentDraft {
     }))
 }
 
+fn dated_path(thread_id: &str) -> String {
+    super::layout::thread_day_path("identity-1", thread_id, "2026-11-17T12:00:00.000+08:00")
+}
+
 fn completed_materialization() -> CompletedTurnMaterialization {
     CompletedTurnMaterialization {
         session: session("thread-materialize"),
@@ -176,7 +180,7 @@ async fn materializing_a_completed_turn_twice_does_not_append_it_twice() {
 
     assert_eq!(first, second);
     let events = store
-        .read_events("identity-1/thread-materialize.jsonl")
+        .read_events(&dated_path("thread-materialize"))
         .expect("read materialized thread");
     assert_eq!(
         events
@@ -208,7 +212,7 @@ async fn materializing_a_started_turn_twice_does_not_duplicate_request_events() 
     assert_eq!(first, second);
     assert!(!first.complete);
     let events = store
-        .read_events("identity-1/thread-stream.jsonl")
+        .read_events(&dated_path("thread-stream"))
         .expect("read started thread");
     assert_eq!(
         events
@@ -245,7 +249,7 @@ async fn finishes_a_started_turn_and_is_idempotent() {
     assert_eq!(first, second);
     assert_eq!(first.status, RolloutStatus::Completed);
     let events = store
-        .read_events("identity-1/thread-stream.jsonl")
+        .read_events(&dated_path("thread-stream"))
         .expect("read finished thread");
     assert_eq!(
         events

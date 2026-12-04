@@ -30,13 +30,13 @@
 
 ## 文件布局
 
-继续使用现有线程路径：
+线程文件按首次创建日期分层，跨天续写仍写回原日期目录：
 
 ```text
-data/sessions/<identity_id>/<thread_id>.jsonl
+data/sessions/<identity_id>/<YYYY>/<MM>/<DD>/<thread_id>.jsonl
 ```
 
-一个线程一个文件。索引文件与该 JSONL 同目录，只保存定位、校验和计数状态，不保存正文。
+日期取线程首次创建时间（固定 `+08:00`）。一个线程一个文件；索引文件与该 JSONL 同目录，只保存定位、校验和计数状态，不保存正文。
 
 ## 事件格式
 

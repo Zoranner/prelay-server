@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     cache::{FileStamp, ThreadState, WindowState},
+    layout::thread_base_relative,
     read::thread_candidate_paths,
     support::ContentHash,
     RolloutStore, RolloutWriter,
@@ -62,11 +63,9 @@ struct PersistedThreadIndex {
 impl RolloutStore {
     pub(super) fn load_persisted_thread(
         &self,
-        identity_id: &str,
-        thread_id: &str,
+        thread_relative: &str,
     ) -> Result<Option<ThreadState>, RolloutError> {
-        let thread_relative = thread_relative(identity_id, thread_id);
-        let index_relative = index_relative(&thread_relative);
+        let index_relative = index_relative(thread_relative);
         let index_path = self.checked_absolute_path(&index_relative)?;
         let bytes = match fs::read(&index_path) {
             Ok(bytes) => bytes,
@@ -80,7 +79,7 @@ impl RolloutStore {
         if index.version != THREAD_INDEX_VERSION || index.thread_path != thread_relative {
             return Ok(None);
         }
-        if !thread_candidate_paths(identity_id, thread_id)
+        if !thread_candidate_paths(thread_relative)
             .iter()
             .any(|candidate| candidate == &index.relative_path)
         {
@@ -98,7 +97,7 @@ impl RolloutStore {
             return Ok(None);
         }
 
-        let base_path = self.checked_absolute_path(&thread_relative)?;
+        let base_path = self.checked_absolute_path(thread_relative)?;
         let base_stamp = metadata_stamp(&base_path)?;
         if base_stamp != index.base_stamp.map(PersistedStamp::into_file_stamp) {
             return Ok(None);
@@ -150,18 +149,12 @@ impl RolloutStore {
         }))
     }
 
-    pub(super) fn persist_thread_index(
-        &self,
-        identity_id: &str,
-        thread_id: &str,
-        state: &ThreadState,
-    ) {
-        let thread_relative = thread_relative(identity_id, thread_id);
-        let index_relative = index_relative(&thread_relative);
+    pub(super) fn persist_thread_index(&self, thread_relative: &str, state: &ThreadState) {
+        let index_relative = index_relative(thread_relative);
         let paths = self
             .checked_absolute_path(&index_relative)
             .and_then(|index_path| {
-                self.checked_absolute_path(&thread_relative)
+                self.checked_absolute_path(thread_relative)
                     .and_then(|thread_path| {
                         self.checked_absolute_path(&state.relative_path)
                             .map(|source_path| (index_path, thread_path, source_path))
@@ -180,7 +173,7 @@ impl RolloutStore {
         };
         if let Err(error) = write_thread_index(
             &index_path,
-            &thread_relative,
+            thread_relative,
             &thread_path,
             &source_path,
             state,
@@ -195,7 +188,7 @@ impl RolloutStore {
 
     pub(crate) fn remove_thread_index(&self, relative_path: &str) {
         let mut index_relatives = vec![index_relative(relative_path)];
-        if let Some(thread_relative) = logical_thread_relative(relative_path) {
+        if let Some(thread_relative) = thread_base_relative(relative_path) {
             let logical_index = index_relative(&thread_relative);
             if logical_index != index_relatives[0] {
                 index_relatives.push(logical_index);
@@ -294,27 +287,8 @@ pub(super) fn write_thread_index(
     Ok(())
 }
 
-fn thread_relative(identity_id: &str, thread_id: &str) -> String {
-    format!("{identity_id}/{thread_id}.jsonl")
-}
-
 fn index_relative(thread_relative: &str) -> String {
     format!("{thread_relative}.index")
-}
-
-fn logical_thread_relative(relative_path: &str) -> Option<String> {
-    let (directory, file) = relative_path.rsplit_once('/')?;
-    let stem = file.strip_suffix(".jsonl")?;
-    let thread = if let Some(thread) = stem.strip_suffix(".recovered") {
-        thread
-    } else {
-        let (thread, segment) = stem.rsplit_once(".recovered-")?;
-        if segment.is_empty() || !segment.bytes().all(|byte| byte.is_ascii_digit()) {
-            return None;
-        }
-        thread
-    };
-    Some(format!("{directory}/{thread}.jsonl"))
 }
 
 fn metadata_stamp(path: &Path) -> Result<Option<FileStamp>, RolloutError> {
@@ -364,20 +338,23 @@ fn decode_digest(value: &str) -> Option<[u8; 32]> {
 
 #[cfg(test)]
 mod tests {
-    use super::logical_thread_relative;
+    use super::thread_base_relative;
 
     #[test]
     fn derives_the_logical_thread_from_recovered_segments() {
         assert_eq!(
-            logical_thread_relative("identity-1/thread.recovered.jsonl").as_deref(),
+            thread_base_relative("identity-1/thread.recovered.jsonl").as_deref(),
             Some("identity-1/thread.jsonl")
         );
         assert_eq!(
-            logical_thread_relative("identity-1/thread.recovered-10.jsonl").as_deref(),
+            thread_base_relative("identity-1/thread.recovered-10.jsonl").as_deref(),
             Some("identity-1/thread.jsonl")
         );
-        assert_eq!(logical_thread_relative("identity-1/thread.jsonl"), None);
-        assert_eq!(logical_thread_relative("identity-1/thread.txt"), None);
+        assert_eq!(
+            thread_base_relative("identity-1/thread.jsonl").as_deref(),
+            Some("identity-1/thread.jsonl")
+        );
+        assert_eq!(thread_base_relative("identity-1/thread.txt"), None);
     }
 
     #[test]

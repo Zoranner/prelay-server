@@ -128,7 +128,11 @@ async fn materializes_a_completed_turn_into_the_thread_and_database() {
         "materializing a committed record must clear the identity gate"
     );
     let file = rollouts
-        .read_verified("identity-1/thread-sink.jsonl")
+        .read_verified(&crate::store::rollout::thread_path_at(
+            "identity-1",
+            "thread-sink",
+            "2026-11-17T12:00:00.000+08:00",
+        ))
         .expect("read materialized thread");
     assert_eq!(file.events.last().expect("turn end").event_type, "turn_end");
     assert_eq!(

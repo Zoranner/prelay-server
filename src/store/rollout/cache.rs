@@ -210,6 +210,7 @@ impl RolloutStore {
         &self,
         identity_id: &str,
         thread_id: &str,
+        default_base: &str,
     ) -> Result<ThreadSource, RolloutError> {
         let key = PathBuf::from(format!("{identity_id}/{thread_id}"));
         if let Some(state) = self.cached_thread(&key) {
@@ -220,14 +221,19 @@ impl RolloutStore {
                 return Ok(ThreadSource::Cached(state));
             }
         }
-        if let Some(state) = self.load_persisted_thread(identity_id, thread_id)? {
+        let base = self
+            .locate_thread_base(identity_id, thread_id)?
+            .unwrap_or_else(|| default_base.to_string());
+        if let Some(state) = self.load_persisted_thread(&base)? {
+            self.record_thread_base(identity_id, thread_id, &base);
             self.cache_thread(key, state.clone());
             return Ok(ThreadSource::Cached(state));
         }
 
-        let (state, events) = self.load_thread_source(identity_id, thread_id)?;
+        let (state, events) = self.load_thread_source_at(&base)?;
+        self.record_thread_base(identity_id, thread_id, &base);
         self.cache_thread(key, state.clone());
-        self.persist_thread_index(identity_id, thread_id, &state);
+        self.persist_thread_index(&base, &state);
         Ok(ThreadSource::Loaded(state, events))
     }
 
@@ -250,6 +256,7 @@ impl RolloutStore {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove_paths(relative_paths);
+        self.forget_thread_bases(relative_paths);
     }
 }
 

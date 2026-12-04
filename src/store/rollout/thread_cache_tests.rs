@@ -30,6 +30,10 @@ fn session(thread_id: &str) -> SessionContext {
     SessionContext::new(thread_id)
 }
 
+fn current_path(thread_id: &str) -> String {
+    super::thread_path("identity-1", thread_id)
+}
+
 #[tokio::test]
 async fn reuses_cached_thread_state_after_the_first_load() {
     let root = tempfile::tempdir().expect("temp rollout root");
@@ -48,16 +52,17 @@ async fn reuses_cached_thread_state_after_the_first_load() {
         .finish(RolloutStatus::Completed)
         .expect("finish cached thread");
 
-    std::fs::remove_file(root.path().join("identity-1/thread-cache.jsonl.index"))
+    let expected = current_path("thread-cache");
+    std::fs::remove_file(root.path().join(format!("{expected}.index")))
         .expect("remove persisted index");
     let fresh = RolloutStore::new(root.path().to_path_buf());
     let loaded = fresh
-        .resolve_thread_source("identity-1", "thread-cache")
+        .resolve_thread_source("identity-1", "thread-cache", &expected)
         .expect("load thread");
     assert!(matches!(loaded, ThreadSource::Loaded(_, _)));
 
     let cached = fresh
-        .resolve_thread_source("identity-1", "thread-cache")
+        .resolve_thread_source("identity-1", "thread-cache", &expected)
         .expect("load cached thread");
     assert!(matches!(cached, ThreadSource::Cached(_)));
 }
@@ -81,14 +86,15 @@ async fn reuses_a_persisted_thread_index_after_restart() {
         .expect("finish persisted thread");
 
     let restarted = RolloutStore::new(root.path().to_path_buf());
+    let expected = current_path("thread-persisted");
     let loaded = restarted
-        .resolve_thread_source("identity-1", "thread-persisted")
+        .resolve_thread_source("identity-1", "thread-persisted", &expected)
         .expect("load persisted thread");
 
     let ThreadSource::Cached(state) = loaded else {
         panic!("expected the persisted index to be reused");
     };
-    assert_eq!(state.relative_path, "identity-1/thread-persisted.jsonl");
+    assert_eq!(state.relative_path, expected);
     assert_eq!(state.line_count, 6);
     assert_eq!(state.event_refs.values().map(Vec::len).sum::<usize>(), 1);
 
@@ -108,7 +114,7 @@ async fn reuses_a_persisted_thread_index_after_restart() {
         .finish(RolloutStatus::Completed)
         .expect("finish resumed thread");
     let contents = restarted
-        .read_events("identity-1/thread-persisted.jsonl")
+        .read_events(&expected)
         .expect("read resumed thread")
         .into_iter()
         .filter(|event| event.event_type == "message")
@@ -135,7 +141,8 @@ async fn reuses_a_persisted_index_for_a_recovered_segment() {
         .finish(RolloutStatus::Completed)
         .expect("finish base thread");
 
-    let base_path = root.path().join("identity-1/thread-recovered-index.jsonl");
+    let expected = current_path("thread-recovered-index");
+    let base_path = root.path().join(&expected);
     let mut file = std::fs::OpenOptions::new()
         .append(true)
         .open(&base_path)
@@ -161,7 +168,7 @@ async fn reuses_a_persisted_index_for_a_recovered_segment() {
 
     let restarted = RolloutStore::new(root.path().to_path_buf());
     let loaded = restarted
-        .resolve_thread_source("identity-1", "thread-recovered-index")
+        .resolve_thread_source("identity-1", "thread-recovered-index", &expected)
         .expect("load recovered index");
 
     let ThreadSource::Cached(state) = loaded else {
@@ -188,15 +195,13 @@ async fn falls_back_to_a_full_read_when_the_persisted_index_is_missing() {
         .finish(RolloutStatus::Completed)
         .expect("finish thread");
 
-    std::fs::remove_file(
-        root.path()
-            .join("identity-1/thread-index-missing.jsonl.index"),
-    )
-    .expect("remove persisted thread index");
+    let expected = current_path("thread-index-missing");
+    std::fs::remove_file(root.path().join(format!("{expected}.index")))
+        .expect("remove persisted thread index");
 
     let restarted = RolloutStore::new(root.path().to_path_buf());
     let loaded = restarted
-        .resolve_thread_source("identity-1", "thread-index-missing")
+        .resolve_thread_source("identity-1", "thread-index-missing", &expected)
         .expect("load thread");
 
     assert!(matches!(loaded, ThreadSource::Loaded(_, _)));
@@ -220,7 +225,8 @@ async fn ignores_a_stale_persisted_index_after_an_external_append() {
         .finish(RolloutStatus::Completed)
         .expect("finish thread");
 
-    let thread_path = root.path().join("identity-1/thread-stale-index.jsonl");
+    let expected = current_path("thread-stale-index");
+    let thread_path = root.path().join(&expected);
     let external_event = json!({
         "seq": 99,
         "timestamp": "2026-11-03T00:00:00Z",
@@ -240,7 +246,7 @@ async fn ignores_a_stale_persisted_index_after_an_external_append() {
 
     let restarted = RolloutStore::new(root.path().to_path_buf());
     let loaded = restarted
-        .resolve_thread_source("identity-1", "thread-stale-index")
+        .resolve_thread_source("identity-1", "thread-stale-index", &expected)
         .expect("load stale-index thread");
 
     assert!(matches!(loaded, ThreadSource::Loaded(_, _)));
@@ -263,16 +269,13 @@ async fn falls_back_to_a_full_read_when_the_persisted_index_is_corrupt() {
     writer
         .finish(RolloutStatus::Completed)
         .expect("finish thread");
-    std::fs::write(
-        root.path()
-            .join("identity-1/thread-corrupt-index.jsonl.index"),
-        b"{not-json",
-    )
-    .expect("corrupt persisted thread index");
+    let expected = current_path("thread-corrupt-index");
+    std::fs::write(root.path().join(format!("{expected}.index")), b"{not-json")
+        .expect("corrupt persisted thread index");
 
     let restarted = RolloutStore::new(root.path().to_path_buf());
     let loaded = restarted
-        .resolve_thread_source("identity-1", "thread-corrupt-index")
+        .resolve_thread_source("identity-1", "thread-corrupt-index", &expected)
         .expect("load thread");
 
     assert!(matches!(loaded, ThreadSource::Loaded(_, _)));
@@ -310,7 +313,7 @@ async fn skips_the_index_when_the_thread_changed_during_writing() {
 
     assert!(!root
         .path()
-        .join("identity-1/thread-concurrent-write.jsonl.index")
+        .join(format!("{}.index", current_path("thread-concurrent-write")))
         .exists());
 }
 
@@ -332,12 +335,13 @@ async fn forgetting_a_thread_drops_its_cached_state() {
         .finish(RolloutStatus::Completed)
         .expect("finish forgotten thread");
 
-    store.forget_relative_paths(&["identity-1/thread-forget.jsonl".to_string()]);
-    std::fs::remove_file(root.path().join("identity-1/thread-forget.jsonl.index"))
+    let expected = current_path("thread-forget");
+    store.forget_relative_paths(std::slice::from_ref(&expected));
+    std::fs::remove_file(root.path().join(format!("{expected}.index")))
         .expect("remove persisted index");
 
     let loaded = store
-        .resolve_thread_source("identity-1", "thread-forget")
+        .resolve_thread_source("identity-1", "thread-forget", &expected)
         .expect("reload forgotten thread");
     assert!(matches!(loaded, ThreadSource::Loaded(_, _)));
 }
@@ -377,7 +381,7 @@ async fn falls_back_to_a_full_read_when_the_cached_history_does_not_match() {
         .expect("finish divergent activity");
 
     let events = store
-        .read_events("identity-1/thread-diverged.jsonl")
+        .read_events(&current_path("thread-diverged"))
         .expect("read divergent thread");
     let contents = events
         .iter()

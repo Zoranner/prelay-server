@@ -17,6 +17,7 @@ use crate::{
 };
 
 mod recovery;
+mod rollout_layout;
 
 #[derive(Clone)]
 pub struct ActivityStore {
@@ -320,17 +321,14 @@ impl ActivityStore {
             self.rollouts.remove_thread_index(relative_path);
             match tokio::fs::remove_file(&path).await {
                 Ok(()) => {
-                    if let Some(parent) = path.parent() {
-                        if parent != self.rollouts.root() {
-                            let _ = tokio::fs::remove_dir(parent).await;
-                        }
-                    }
+                    remove_empty_rollout_parents(&path, self.rollouts.root()).await;
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                     tracing::warn!(
                         rollout_path = %path.display(),
                         "rollout file was already missing during identity cleanup"
                     );
+                    remove_empty_rollout_parents(&path, self.rollouts.root()).await;
                 }
                 Err(error) => {
                     tracing::warn!(
@@ -342,5 +340,21 @@ impl ActivityStore {
             }
         }
         self.rollouts.forget_relative_paths(relative_paths);
+    }
+}
+
+async fn remove_empty_rollout_parents(path: &std::path::Path, root: &std::path::Path) {
+    let mut parent = path.parent();
+    while let Some(directory) = parent {
+        if directory == root {
+            break;
+        }
+        match tokio::fs::remove_dir(directory).await {
+            Ok(()) => parent = directory.parent(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                parent = directory.parent();
+            }
+            Err(_) => break,
+        }
     }
 }

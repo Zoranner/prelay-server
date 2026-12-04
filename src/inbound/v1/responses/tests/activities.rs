@@ -56,8 +56,8 @@ async fn reuses_one_thread_file_across_response_activities() {
     .into_iter()
     .map(|result| result.expect("load rollout").expect("rollout exists"))
     .collect::<Vec<_>>();
-    let expected_path = format!("{}/thread-shared.jsonl", auth.access.0.identity_id);
-    assert_eq!(rollouts[0].rollout_path, expected_path);
+    assert!(rollouts[0].rollout_path.ends_with("/thread-shared.jsonl"));
+    assert_eq!(rollouts[0].rollout_path.split('/').count(), 5);
     assert_eq!(rollouts[0].rollout_path, rollouts[1].rollout_path);
     assert_eq!(rollouts[0].thread_id, "thread-shared");
     assert_ne!(rollouts[0].start_line, rollouts[1].start_line);

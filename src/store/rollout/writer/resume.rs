@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     fs::OpenOptions,
     io::{BufWriter, Write},
     path::PathBuf,
@@ -8,7 +9,10 @@ use std::{
 use sha2::{Digest, Sha256};
 
 use super::{
-    super::support::{is_content_event, is_safe_path_segment},
+    super::{
+        layout::thread_base_relative,
+        support::{is_content_event, is_safe_path_segment},
+    },
     RolloutWriter,
 };
 use crate::{
@@ -44,7 +48,12 @@ impl RolloutStore {
         let cache_key = PathBuf::from(format!("{identity_id}/{}", session.thread_id));
         let lock = self.lock_for(&cache_key);
         let guard = lock.lock_owned().await;
-        let (state, thread) = self.load_thread_source(identity_id, &session.thread_id)?;
+        let base = self
+            .locate_thread_base(identity_id, &session.thread_id)?
+            .ok_or_else(|| {
+                RolloutError::InvalidPath(format!("thread {} does not exist", session.thread_id))
+            })?;
+        let (state, thread) = self.load_thread_source_at(&base)?;
         let events = &thread.events;
         let turn_index = events
             .iter()
@@ -89,7 +98,8 @@ impl RolloutStore {
         };
         let final_path = self.checked_absolute_path(&state.relative_path)?;
         let file = OpenOptions::new().append(true).open(&final_path)?;
-        let thread_relative = format!("{identity_id}/{}.jsonl", session.thread_id);
+        let thread_relative =
+            thread_base_relative(&state.relative_path).unwrap_or_else(|| base.clone());
         let thread_path = self.checked_absolute_path(&thread_relative)?;
         let index_path = self.checked_absolute_path(&format!("{thread_relative}.index"))?;
         let written = written_response_events(events, turn_index);

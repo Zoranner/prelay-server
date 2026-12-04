@@ -161,7 +161,11 @@ async fn materializes_a_started_stream_turn_as_a_writing_placeholder() {
 
     sink.apply(envelope).await.expect("materialize start");
     let events = rollouts
-        .read_events("identity-1/thread-stream-sink.jsonl")
+        .read_events(&crate::store::rollout::thread_path_at(
+            "identity-1",
+            "thread-stream-sink",
+            "2026-11-17T12:00:00.000+08:00",
+        ))
         .expect("read started thread");
     assert!(events.iter().any(|event| event.event_type == "turn"));
     assert!(!events.iter().any(|event| event.event_type == "turn_end"));
@@ -249,7 +253,11 @@ async fn materializes_a_finished_stream_turn_and_updates_the_activity() {
 
     sink.apply(envelope).await.expect("materialize finish");
     let events = rollouts
-        .read_events("identity-1/thread-stream-sink.jsonl")
+        .read_events(&crate::store::rollout::thread_path_at(
+            "identity-1",
+            "thread-stream-sink",
+            "2026-11-17T12:00:00.000+08:00",
+        ))
         .expect("read finished thread");
     assert!(events.iter().any(|event| {
         event.event_type == "usage" && event.payload["output_tokens"] == json!(4)

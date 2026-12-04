@@ -99,7 +99,10 @@ impl RolloutStore {
         thread_id: &str,
         activity_id: &str,
     ) -> Result<Option<ActivityTurn>, RolloutError> {
-        let (state, thread) = self.load_thread_source(identity_id, thread_id)?;
+        let Some(base) = self.locate_thread_base(identity_id, thread_id)? else {
+            return Ok(None);
+        };
+        let (state, thread) = self.load_thread_source_at(&base)?;
         let Some(turn_index) = thread.events.iter().position(|event| {
             event.event_type == "turn"
                 && event

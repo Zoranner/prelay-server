@@ -80,7 +80,7 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml up -d --pull 
 
 编排内的 PostgreSQL 数据保存在宿主机 `deploy/data/postgres`，活动 JSONL 保存在 `deploy/data/sessions`，记录 WAL、checkpoint 和 node-id 保存在 `deploy/data/recording`。容器内服务以 UID 1000 的 `relay` 用户运行；首次部署前需确保这两个数据目录可由该用户写入，否则服务会在启动阶段明确失败。服务首次连接空数据库时初始化当前 schema；已有当前结构会执行 `activity_rollout_v2` 增量迁移，不完整或结构不兼容的数据库不进行其它修复或升级。
 
-升级已有部署前必须同时备份 PostgreSQL 数据、`ACTIVITY_ROLLOUT_DIR` 和 `RECORDING_JOURNAL_DIR`，并确认活动目录与记录目录可由容器用户写入。WAL 是物化完成前的权威记录来源，不能在未排空时单独恢复旧备份；`activity_rollout_v2` 会补齐 `activity_rollouts` 的线程、窗口和行号字段，移除 `rollout_path` 唯一索引；旧活动行没有线程和行号区间。初始化仍会删除旧 `activity_contents` 表，并在 `anthropic_removal_v1` 中删除 Anthropic 活动及其 `activity_rollouts` 索引，由 `responses_legacy_cleanup_v1` 删除 `identity_response_sessions` 中 `legacy_internal_v1` 的历史行；数据库迁移不会迁移或删除旧活动级 JSONL 文件，遗留文件需要按数据保留策略单独处理。
+升级已有部署前必须同时备份 PostgreSQL 数据、`ACTIVITY_ROLLOUT_DIR` 和 `RECORDING_JOURNAL_DIR`，并确认活动目录与记录目录可由容器用户写入。WAL 是物化完成前的权威记录来源，不能在未排空时单独恢复旧备份；`activity_rollout_v2` 会补齐 `activity_rollouts` 的线程、窗口和行号字段，移除 `rollout_path` 唯一索引；旧活动行没有线程和行号区间。初始化仍会删除旧 `activity_contents` 表，并在 `anthropic_removal_v1` 中删除 Anthropic 活动及其 `activity_rollouts` 索引，由 `responses_legacy_cleanup_v1` 删除 `identity_response_sessions` 中 `legacy_internal_v1` 的历史行；数据库 schema 迁移本身不会移动或删除旧活动级 JSONL 文件，日期目录布局迁移在服务启动时单独执行，失败时启动中止并保留迁移清单。
 
 使用该 Compose 文件时，客户端安装包的容器内目录是 `/app/updates`，对应宿主机的 `deploy/updates`。GitHub 不可用时，可将发布产物原文件直接放入对应目标和版本目录，例如 `deploy/updates/windows/x64/0.2.0/Prelay_0.2.0_x64-setup.exe`。
 
@@ -120,13 +120,17 @@ Compose 固定拉取 `ghcr.io/zoranner/prelay-server:0.8.3`，并以只读方式
 - `UPSTREAM_RETRY_BACKOFF_MS`：重试前等待的毫秒数，默认 `250`，允许为 `0`。
 - `UPSTREAM_MAX_CANDIDATES`：单次请求最多尝试的候选上游数，默认不限制，必须大于 `0`。
 
-活动正文按身份和会话线程保存在服务端文件中，路径为 `<ACTIVITY_ROLLOUT_DIR>/<identity_id>/<thread_id>.jsonl`。新线程首行只写一次 v1 文件头（`{"v":1,"type":"meta",...}`）；窗口变化写 `window`，每次请求写 `turn`、内容事件、`context` 和 `turn_end`。内容事件类型包括 `message`、`reasoning`、`tool_call`、`tool_result`、`error` 和 `usage`，统一使用线程内 `seq`、带时区的 RFC 3339 时间、`type` 和 `payload`。图片、文件、音频只保留类型占位；纯控制项和只有 `encrypted_content` 的 reasoning 不写入。
+活动正文按身份和会话线程保存在服务端文件中，路径为 `<ACTIVITY_ROLLOUT_DIR>/<identity_id>/<YYYY>/<MM>/<DD>/<thread_id>.jsonl`，日期取线程首次创建时间（固定 `+08:00`）。同一线程跨天续写仍写回创建日的文件，不会按续写日期拆成多个文件。新线程首行只写一次 v1 文件头（`{"v":1,"type":"meta",...}`）；窗口变化写 `window`，每次请求写 `turn`、内容事件、`context` 和 `turn_end`。内容事件类型包括 `message`、`reasoning`、`tool_call`、`tool_result`、`error` 和 `usage`，统一使用线程内 `seq`、带时区的 RFC 3339 时间、`type` 和 `payload`。图片、文件、音频只保留类型占位；纯控制项和只有 `encrypted_content` 的 reasoning 不写入。
 
 `context.refs` 按本轮实际输入顺序引用内容事件，是模型本轮实际看到的完整输入。历史回放只写引用，不重复写正文；原生 Responses 带 `previous_response_id` 时会先拼入父轮请求项和响应项，再按回放规则去重，不是无条件追加。匹配时优先使用稳定 `item_id` 或 `tool_call_id`；没有稳定 ID 时按内容身份和当前窗口内已出现次数匹配，超出次数的相同内容作为真实新消息写入。窗口 generation 变化会清空当前窗口的出现次数，但 `context.refs` 仍可跨窗口引用旧内容。会话展示、记忆和审计读取同一份内容事件流；`context` 是审计事件，不进入普通展示或记忆正文。
 
-服务在进程内缓存每个线程的行数、末序号、窗口 generation、内容哈希和事件计数，按最近访问淘汰，最多保留 65,536 个线程。每个逻辑线程维护一个 `<thread_id>.jsonl.index` 持久索引，记录当前活动分段（主文件或 `.recovered` 分段）、文件戳、行数、末序号、generation、内容身份及出现次数、稳定 ID 引用和事件计数，不保存正文。索引 version 为 3；version 1、version 2、损坏或文件戳变化时回退到完整校验并重建。缓存或索引命中时先比对文件长度和修改时间，再遍历本轮历史，只追加超出已存次数的内容。索引只在线程尾部完整且可解析后建立，身份清理时随线程文件一起删除。
+服务在进程内缓存每个线程的行数、末序号、窗口 generation、内容哈希和事件计数，按最近访问淘汰，最多保留 65,536 个线程。每个逻辑线程在正文同目录维护一个 `<thread_id>.jsonl.index` 持久索引，记录当前活动分段（主文件或 `.recovered` 分段）、文件戳、行数、末序号、generation、内容身份及出现次数、稳定 ID 引用和事件计数，不保存正文。索引 version 为 3；version 1、version 2、损坏或文件戳变化时回退到完整校验并重建。缓存或索引命中时先比对文件长度和修改时间，再遍历本轮历史，只追加超出已存次数的内容。索引只在线程尾部完整且可解析后建立，身份清理时随线程文件一起删除。
 
-旧线程没有 v1 文件头，按 legacy 读取，旧数据中缺失的 refusal、内置工具调用、附件或其他内容不会被伪造；续写时保留原前缀并在尾部追加 v1 事件。线程损坏时继续使用 `.recovered.jsonl` 分段；末尾半行会在后续请求中截断到最后一个完整换行，启动日志报告残留的不完整文件。`activity_rollouts.event_count` 表示该活动写入的事件行数，不包含线程文件头；完整文件的 `RolloutFile.line_count` 单独表示物理行数。正文不设应用层大小上限，也不做自动归档，磁盘容量和文件系统限制仍是物理边界。目录由启动时读取的环境变量控制，修改后需要重启服务：
+旧线程没有 v1 文件头，按 legacy 读取，旧数据中缺失的 refusal、内置工具调用、附件或其他内容不会被伪造；续写时保留原前缀并在尾部追加 v1 事件。线程损坏时继续使用 `.recovered.jsonl` 分段；末尾半行会在后续请求中截断到最后一个完整换行，启动日志报告残留的不完整文件。`activity_rollouts.event_count` 表示该活动写入的事件行数，不包含线程文件头；完整文件的 `RolloutFile.line_count` 单独表示物理行数。正文不设应用层大小上限，也不做自动归档，磁盘容量和文件系统限制仍是物理边界。
+
+升级到日期目录布局时，服务会在开始监听前把身份目录下旧布局的扁平 `<thread_id>.jsonl`、`.recovered` 分段移动到创建日期目录，删除同目录旧索引，并更新 `activity_rollouts.rollout_path`。日期优先取 v1 文件头的 `created_at`；没有文件头的 legacy 文件优先取数据库最早活动时间，缺失时取文件首个事件时间，最后才取修改时间。首次升级会写入数据库布局标记；如果只恢复了数据库而没有恢复文件目录，启动时会扫描身份目录按实际文件位置对账并更新缺失的 `rollout_path`，旧活动行没有 `thread_id` 时从文件名推导线程 id。迁移清单 `.rollout-layout-migration.json` 在完成前保留，进程中断后下一次启动会继续；目标文件已存在或源/目标同时缺失时启动失败并保留清单，不会覆盖文件。升级前仍需同时备份 PostgreSQL 数据、`ACTIVITY_ROLLOUT_DIR` 和 `RECORDING_JOURNAL_DIR`。
+
+目录由启动时读取的环境变量控制，修改后需要重启服务：
 
 - `ACTIVITY_ROLLOUT_DIR`：活动 JSONL 的根目录，默认 `data/sessions`，必须非空。
 - `RECORDING_JOURNAL_DIR`：WAL、checkpoint 和 node-id 的根目录，默认 `data/recording`；必须放在持久卷，并与活动 JSONL 一起备份。

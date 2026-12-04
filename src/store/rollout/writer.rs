@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::{
     cache::{FileStamp, ThreadIndex, ThreadSource, ThreadState, WindowState},
+    layout::{thread_base_relative, thread_day_path},
     support::{
         draft_event_parts, event_identity, event_parts, is_content_event, is_safe_path_segment,
         item_id, item_ref_key, readable_time, ContentHash,
@@ -102,14 +103,17 @@ impl RolloutStore {
         let store = self.clone();
         let identity = identity_id.to_string();
         let thread = session.thread_id.clone();
-        let source =
-            tokio::task::spawn_blocking(move || store.resolve_thread_source(&identity, &thread))
-                .await
-                .map_err(|error| {
-                    RolloutError::Io(io::Error::other(format!(
-                        "rollout read task failed: {error}"
-                    )))
-                })??;
+        let default_base = thread_day_path(identity_id, &session.thread_id, created_at.as_str());
+        let default_for_read = default_base.clone();
+        let source = tokio::task::spawn_blocking(move || {
+            store.resolve_thread_source(&identity, &thread, &default_for_read)
+        })
+        .await
+        .map_err(|error| {
+            RolloutError::Io(io::Error::other(format!(
+                "rollout read task failed: {error}"
+            )))
+        })??;
         let state = match source {
             ThreadSource::Cached(state) => state,
             ThreadSource::Loaded(state, _events) => state,
@@ -128,7 +132,8 @@ impl RolloutStore {
             .parent()
             .ok_or_else(|| RolloutError::InvalidPath(relative_path.clone()))?;
         fs::create_dir_all(parent)?;
-        let thread_relative = format!("{identity_id}/{}.jsonl", session.thread_id);
+        let thread_relative =
+            thread_base_relative(&relative_path).unwrap_or_else(|| default_base.clone());
         let thread_path = self.checked_absolute_path(&thread_relative)?;
         let index_relative = format!("{thread_relative}.index");
         let index_path = self.checked_absolute_path(&index_relative)?;
@@ -136,6 +141,7 @@ impl RolloutStore {
             .create(true)
             .append(true)
             .open(&final_path)?;
+        self.record_thread_base(identity_id, &session.thread_id, &thread_relative);
         let mut writer = RolloutWriter {
             activity_id: turn.activity_id,
             thread_id: session.thread_id.clone(),
@@ -168,7 +174,6 @@ impl RolloutStore {
             status: RolloutStatus::Writing,
             finished: false,
         };
-
         if is_empty {
             writer.write_meta_at(&created_at)?;
         }

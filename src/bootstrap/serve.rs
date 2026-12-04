@@ -55,6 +55,17 @@ pub async fn serve() -> anyhow::Result<()> {
     rollout_store
         .validate()
         .map_err(|error| anyhow::anyhow!("activity rollout directory is not writable: {error}"))?;
+    let activity_store = ActivityStore::new(storage.clone(), rollout_store.clone());
+    activity_store
+        .validate()
+        .map_err(|error| anyhow::anyhow!("activity rollout directory is not writable: {error}"))?;
+    let migrated = activity_store
+        .migrate_rollout_layout()
+        .await
+        .map_err(|error| anyhow::anyhow!("failed to migrate activity rollout layout: {error}"))?;
+    if migrated > 0 {
+        tracing::info!(migrated, "migrated activity rollouts into date directories");
+    }
     let recording = RecordingRuntime::start(
         RecordingRuntimeConfig::from_environment()
             .map_err(|error| anyhow::anyhow!(error.to_string()))?,
@@ -64,10 +75,6 @@ pub async fn serve() -> anyhow::Result<()> {
     )
     .await
     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-    let activity_store = ActivityStore::new(storage.clone(), rollout_store);
-    activity_store
-        .validate()
-        .map_err(|error| anyhow::anyhow!("activity rollout directory is not writable: {error}"))?;
     match activity_store.recover_interrupted().await {
         Ok(recovered) if recovered > 0 => {
             tracing::warn!(

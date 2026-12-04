@@ -140,16 +140,14 @@ impl RolloutStore {
         })
     }
 
-    pub(super) fn load_thread_source(
+    pub(super) fn load_thread_source_at(
         &self,
-        identity_id: &str,
-        thread_id: &str,
+        base: &str,
     ) -> Result<(ThreadState, ThreadEvents), RolloutError> {
-        let base = format!("{identity_id}/{thread_id}.jsonl");
-        match self.read_thread_candidate(&base)? {
+        match self.read_thread_candidate(base)? {
             ThreadCandidate::Events(parsed, stamp) => {
                 let state = ThreadState::from_events(
-                    base,
+                    base.to_string(),
                     stamp,
                     parsed.format,
                     &parsed.events,
@@ -166,7 +164,7 @@ impl RolloutStore {
             }
             ThreadCandidate::Missing => {
                 for index in 1..=MAX_RECOVERED_SEGMENTS {
-                    let candidate = recovered_thread_path(identity_id, thread_id, index);
+                    let candidate = recovered_thread_path(base, index);
                     match self.read_thread_candidate(&candidate)? {
                         ThreadCandidate::Events(parsed, stamp) => {
                             let state = ThreadState::from_events(
@@ -187,7 +185,10 @@ impl RolloutStore {
                         }
                         ThreadCandidate::Corrupt => continue,
                         ThreadCandidate::Missing if index == 1 => {
-                            return Ok((ThreadState::empty(base), ThreadEvents::empty()));
+                            return Ok((
+                                ThreadState::empty(base.to_string()),
+                                ThreadEvents::empty(),
+                            ));
                         }
                         ThreadCandidate::Missing => {
                             return Ok((ThreadState::empty(candidate), ThreadEvents::empty()));
@@ -195,12 +196,12 @@ impl RolloutStore {
                     }
                 }
                 Err(RolloutError::InvalidPath(format!(
-                    "thread {thread_id} has too many corrupt recovered segments"
+                    "thread {base} has too many corrupt recovered segments"
                 )))
             }
             ThreadCandidate::Corrupt => {
                 for index in 1..=MAX_RECOVERED_SEGMENTS {
-                    let candidate = recovered_thread_path(identity_id, thread_id, index);
+                    let candidate = recovered_thread_path(base, index);
                     match self.read_thread_candidate(&candidate)? {
                         ThreadCandidate::Events(parsed, stamp) => {
                             let state = ThreadState::from_events(
@@ -226,7 +227,7 @@ impl RolloutStore {
                     }
                 }
                 Err(RolloutError::InvalidPath(format!(
-                    "thread {thread_id} has too many corrupt segments"
+                    "thread {base} has too many corrupt segments"
                 )))
             }
         }
@@ -252,19 +253,20 @@ impl RolloutStore {
     }
 }
 
-fn recovered_thread_path(identity_id: &str, thread_id: &str, index: usize) -> String {
+pub(super) fn recovered_thread_path(base: &str, index: usize) -> String {
+    let stem = base.strip_suffix(".jsonl").unwrap_or(base);
     if index == 1 {
-        format!("{identity_id}/{thread_id}.recovered.jsonl")
+        format!("{stem}.recovered.jsonl")
     } else {
-        format!("{identity_id}/{thread_id}.recovered-{index}.jsonl")
+        format!("{stem}.recovered-{index}.jsonl")
     }
 }
 
-pub(super) fn thread_candidate_paths(identity_id: &str, thread_id: &str) -> Vec<String> {
+pub(super) fn thread_candidate_paths(base: &str) -> Vec<String> {
     let mut paths = Vec::with_capacity(MAX_RECOVERED_SEGMENTS + 1);
-    paths.push(format!("{identity_id}/{thread_id}.jsonl"));
+    paths.push(base.to_string());
     for index in 1..=MAX_RECOVERED_SEGMENTS {
-        paths.push(recovered_thread_path(identity_id, thread_id, index));
+        paths.push(recovered_thread_path(base, index));
     }
     paths
 }

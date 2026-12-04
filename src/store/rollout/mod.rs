@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::{self, OpenOptions},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -11,6 +11,8 @@ use uuid::Uuid;
 mod activity;
 mod cache;
 mod index;
+mod layout;
+mod migration;
 mod read;
 mod scan;
 mod support;
@@ -118,6 +120,8 @@ pub struct RolloutStore {
     root: PathBuf,
     locks: Arc<Mutex<HashMap<PathBuf, std::sync::Weak<AsyncMutex<()>>>>>,
     cache: Arc<Mutex<ThreadIndex>>,
+    thread_paths: Arc<Mutex<HashMap<String, String>>>,
+    scanned_identities: Arc<Mutex<HashSet<String>>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -200,6 +204,8 @@ impl RolloutStore {
             root,
             locks: Arc::new(Mutex::new(HashMap::new())),
             cache: Arc::new(Mutex::new(ThreadIndex::default())),
+            thread_paths: Arc::new(Mutex::new(HashMap::new())),
+            scanned_identities: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 
@@ -253,6 +259,11 @@ impl RolloutStore {
         Ok(self.absolute_path(relative))
     }
 
+    pub(crate) fn path_exists(&self, relative: &str) -> bool {
+        self.checked_absolute_path(relative)
+            .is_ok_and(|path| path.is_file())
+    }
+
     pub(super) fn lock_for(&self, path: &Path) -> Arc<AsyncMutex<()>> {
         let mut locks = self
             .locks
@@ -271,6 +282,16 @@ impl RolloutStore {
 pub use writer::RolloutWriter;
 
 pub(crate) use activity::activity_turn_end;
+
+#[cfg(test)]
+pub(super) fn thread_path(identity_id: &str, thread_id: &str) -> String {
+    layout::thread_day_path(identity_id, thread_id, &support::readable_time())
+}
+
+#[cfg(test)]
+pub(crate) fn thread_path_at(identity_id: &str, thread_id: &str, created_at: &str) -> String {
+    layout::thread_day_path(identity_id, thread_id, created_at)
+}
 
 #[cfg(test)]
 mod tests;

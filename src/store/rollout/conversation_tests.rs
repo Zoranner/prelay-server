@@ -27,6 +27,10 @@ fn message(phase: EventPhase, content: &str) -> ContentDraft {
     }))
 }
 
+fn current_path(thread_id: &str) -> String {
+    super::thread_path("identity-1", thread_id)
+}
+
 fn lines(store: &RolloutStore, relative: &str) -> Vec<Value> {
     fs::read_to_string(store.absolute_path(relative))
         .expect("read thread file")
@@ -161,7 +165,7 @@ async fn history_replay_only_appends_context_refs() {
         .finish(RolloutStatus::Completed)
         .expect("finish replay activity");
 
-    let lines = lines(&store, "identity-1/thread-history.jsonl");
+    let lines = lines(&store, &current_path("thread-history"));
     let messages = lines
         .iter()
         .filter(|line| line["type"] == json!("message"))
@@ -214,7 +218,7 @@ async fn repeated_real_messages_append_new_content_events() {
         .finish(RolloutStatus::Completed)
         .expect("finish repeated activity");
 
-    let lines = lines(&store, "identity-1/thread-repeat.jsonl");
+    let lines = lines(&store, &current_path("thread-repeat"));
     assert_eq!(
         lines
             .iter()
@@ -268,7 +272,7 @@ async fn window_change_resets_counts_but_stable_ids_can_reference_old_content() 
         .finish(RolloutStatus::Completed)
         .expect("finish compacted window");
 
-    let lines = lines(&store, "identity-1/thread-window.jsonl");
+    let lines = lines(&store, &current_path("thread-window"));
     assert_eq!(
         lines
             .iter()
@@ -366,7 +370,7 @@ async fn reordered_history_reuses_existing_content_refs() {
         .finish(RolloutStatus::Completed)
         .expect("finish reordered activity");
 
-    let lines = lines(&store, "identity-1/thread-reordered.jsonl");
+    let lines = lines(&store, &current_path("thread-reordered"));
     let contexts = lines
         .iter()
         .filter(|line| line["type"] == json!("context"))
@@ -421,7 +425,7 @@ async fn history_without_system_prefix_appends_only_new_user_content() {
         .finish(RolloutStatus::Completed)
         .expect("finish history without system prefix");
 
-    let lines = lines(&store, "identity-1/thread-system.jsonl");
+    let lines = lines(&store, &current_path("thread-system"));
     assert_eq!(
         lines
             .iter()
