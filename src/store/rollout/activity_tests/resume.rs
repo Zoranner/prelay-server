@@ -78,64 +78,153 @@ fn completed_materialization_with_responses(
 }
 
 #[tokio::test]
-async fn resumes_an_incomplete_turn_without_duplicating_written_response_events() {
+async fn resumes_a_turn_whose_body_follows_a_newer_open_turn() {
     let root = tempfile::tempdir().expect("temp rollout root");
     let store = RolloutStore::new(root.path().to_path_buf());
-    let session = session("thread-materialize");
+    let session = session("thread-interleaved");
+    // A 先开始；B 在 A 还没结束时就进入同一线程，形成交错包络。
+    let first = store
+        .begin_at(
+            "identity-1",
+            &session,
+            turn("activity-a"),
+            "2026-12-04T10:00:16.921+00:00".to_string(),
+            vec![TimedContentDraft::new(
+                "2026-12-04T10:00:16.921+00:00",
+                message(EventPhase::Request, "a-request"),
+            )],
+        )
+        .await
+        .expect("begin earlier turn");
+    drop(first);
+    let second = store
+        .begin_at(
+            "identity-1",
+            &session,
+            turn("activity-b"),
+            "2026-12-04T10:00:34.099+00:00".to_string(),
+            vec![TimedContentDraft::new(
+                "2026-12-04T10:00:34.099+00:00",
+                message(EventPhase::Request, "b-request"),
+            )],
+        )
+        .await
+        .expect("begin later turn while the earlier one is still open");
+    drop(second);
+
+    // 先结束的一轮只能把正文追加到文件末尾，也就是落在后开轮的包络里。
+    let earlier = store
+        .materialize_finished_turn(
+            "identity-1",
+            finished_turn(&session, "activity-a", &["a-answer"]),
+        )
+        .await
+        .expect("finish the earlier turn");
+    assert_eq!(earlier.status, RolloutStatus::Completed);
+
+    // 后结束的一轮不能把前一轮的正文当成自己已经落盘的事件。
+    let later = store
+        .materialize_finished_turn(
+            "identity-1",
+            finished_turn(&session, "activity-b", &["b-answer", "b-follow-up"]),
+        )
+        .await
+        .expect("finish the later turn after an interleaved body");
+    assert_eq!(later.status, RolloutStatus::Completed);
+
+    let events = store
+        .read_events(&dated_path(
+            "thread-interleaved",
+            "2026-12-04T10:00:16.921+00:00",
+        ))
+        .expect("read interleaved thread");
+    for content in ["a-answer", "b-answer", "b-follow-up"] {
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.payload["content"] == json!(content))
+                .count(),
+            1,
+            "{content} must be written exactly once"
+        );
+    }
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event_type == "turn_end")
+            .count(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn resumes_a_partial_body_that_already_ends_with_usage() {
+    let root = tempfile::tempdir().expect("temp rollout root");
+    let store = RolloutStore::new(root.path().to_path_buf());
+    let session = session("thread-partial-usage");
     let writer = store
         .begin_at(
             "identity-1",
             &session,
-            turn("activity-materialize"),
-            "2026-11-17T12:00:00.000+08:00".to_string(),
+            turn("activity-a"),
+            "2026-12-04T10:00:16.921+00:00".to_string(),
             vec![TimedContentDraft::new(
-                "2026-11-17T12:00:00.100+08:00",
-                message(EventPhase::Request, "hello"),
+                "2026-12-04T10:00:16.921+00:00",
+                message(EventPhase::Request, "a-request"),
             )],
         )
         .await
-        .expect("begin incomplete turn");
+        .expect("begin turn");
     drop(writer);
 
+    // 崩溃前已经写完正文和 usage，只差 turn_end。
     let (mut writer, written) = store
-        .resume_activity_turn("identity-1", &session, "activity-materialize")
+        .resume_activity_turn("identity-1", &session, "activity-a")
         .await
-        .expect("resume half-written turn");
+        .expect("resume the turn");
     assert!(matches!(&written, Some(events) if events.is_empty()));
     writer
         .append_content_at(
-            message(EventPhase::Response, "answer"),
-            "2026-11-17T12:00:00.900+08:00",
+            message(EventPhase::Response, "a-answer"),
+            "2026-12-04T10:00:35.000+00:00",
         )
-        .expect("append the first response event");
+        .expect("append the response body");
+    writer
+        .append_content_at(usage(), "2026-12-04T10:00:35.000+00:00")
+        .expect("append usage");
     drop(writer);
 
     let summary = store
-        .materialize_completed_turn(
+        .materialize_finished_turn(
             "identity-1",
-            completed_materialization_with_responses(&[
-                ("2026-11-17T12:00:00.900+08:00", "answer"),
-                ("2026-11-17T12:00:00.950+08:00", "follow-up"),
-            ]),
+            finished_turn_with(
+                &session,
+                "activity-a",
+                vec![message(EventPhase::Response, "a-answer"), usage()],
+            ),
         )
         .await
-        .expect("replay an incomplete turn");
-
+        .expect("resume a body that already ends with usage");
     assert_eq!(summary.status, RolloutStatus::Completed);
+
     let events = store
-        .read_events("identity-1/thread-materialize.jsonl")
-        .expect("read materialized thread");
+        .read_events(&dated_path(
+            "thread-partial-usage",
+            "2026-12-04T10:00:16.921+00:00",
+        ))
+        .expect("read thread");
     assert_eq!(
         events
             .iter()
-            .filter(|event| event.payload["content"] == json!("answer"))
+            .filter(|event| event.event_type == "usage")
             .count(),
-        1
+        1,
+        "usage must not be appended twice"
     );
     assert_eq!(
         events
             .iter()
-            .filter(|event| event.payload["content"] == json!("follow-up"))
+            .filter(|event| event.payload["content"] == json!("a-answer"))
             .count(),
         1
     );
@@ -146,6 +235,82 @@ async fn resumes_an_incomplete_turn_without_duplicating_written_response_events(
             .count(),
         1
     );
+}
+
+#[tokio::test]
+async fn resumes_a_partial_body_written_into_a_newer_turn_envelope() {
+    let root = tempfile::tempdir().expect("temp rollout root");
+    let store = RolloutStore::new(root.path().to_path_buf());
+    let session = session("thread-interleaved-crash");
+    let first = store
+        .begin_at(
+            "identity-1",
+            &session,
+            turn("activity-a"),
+            "2026-12-04T10:00:16.921+00:00".to_string(),
+            vec![TimedContentDraft::new(
+                "2026-12-04T10:00:16.921+00:00",
+                message(EventPhase::Request, "a-request"),
+            )],
+        )
+        .await
+        .expect("begin earlier turn");
+    drop(first);
+    let second = store
+        .begin_at(
+            "identity-1",
+            &session,
+            turn("activity-b"),
+            "2026-12-04T10:00:34.099+00:00".to_string(),
+            vec![TimedContentDraft::new(
+                "2026-12-04T10:00:34.099+00:00",
+                message(EventPhase::Request, "b-request"),
+            )],
+        )
+        .await
+        .expect("begin later turn while the earlier one is still open");
+    drop(second);
+
+    // 前一轮的正文只写了一条，进程就中断了；它落在后开轮的包络里。
+    let (mut writer, written) = store
+        .resume_activity_turn("identity-1", &session, "activity-a")
+        .await
+        .expect("resume the earlier turn");
+    assert!(matches!(&written, Some(events) if events.is_empty()));
+    writer
+        .append_content_at(
+            message(EventPhase::Response, "a-answer"),
+            "2026-12-04T10:00:35.000+00:00",
+        )
+        .expect("append the first response event");
+    drop(writer);
+
+    // 重放结束记录：已经落盘的那条不能再写第二遍。
+    let summary = store
+        .materialize_finished_turn(
+            "identity-1",
+            finished_turn(&session, "activity-a", &["a-answer", "a-follow-up"]),
+        )
+        .await
+        .expect("resume the partially written turn");
+    assert_eq!(summary.status, RolloutStatus::Completed);
+
+    let events = store
+        .read_events(&dated_path(
+            "thread-interleaved-crash",
+            "2026-12-04T10:00:16.921+00:00",
+        ))
+        .expect("read interleaved thread");
+    for content in ["a-answer", "a-follow-up"] {
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.payload["content"] == json!(content))
+                .count(),
+            1,
+            "{content} must be written exactly once"
+        );
+    }
 }
 
 #[tokio::test]
