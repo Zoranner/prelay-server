@@ -15,7 +15,7 @@ use crate::{
             payload::{RecordedContentEvent, ResponseStateRecord, TurnCompletedRecord, TurnTiming},
             record::{RecordEnvelope, RecordKind},
             sink::ActivityMaterializeSink,
-            PendingResponseStates,
+            PendingIdentities, PendingResponseStates,
         },
         rollout::RolloutStore,
         storage::{MasterKey, ResponseState, Storage},
@@ -63,7 +63,14 @@ async fn materializes_a_completed_turn_into_the_thread_and_database() {
             16
         )
         .is_none());
-    let sink = ActivityMaterializeSink::new(storage, rollouts.clone(), pending.clone());
+    let pending_identities = PendingIdentities::default();
+    pending_identities.register("identity-1");
+    let sink = ActivityMaterializeSink::new(
+        storage,
+        rollouts.clone(),
+        pending.clone(),
+        pending_identities.clone(),
+    );
     let envelope = RecordEnvelope::from_payload(
         "activity-sink",
         "identity-1",
@@ -116,6 +123,10 @@ async fn materializes_a_completed_turn_into_the_thread_and_database() {
 
     sink.apply(envelope).await.expect("materialize turn");
     assert!(pending.get("identity-1", "resp-sink").is_none());
+    assert!(
+        !pending_identities.has("identity-1"),
+        "materializing a committed record must clear the identity gate"
+    );
     let file = rollouts
         .read_verified("identity-1/thread-sink.jsonl")
         .expect("read materialized thread");

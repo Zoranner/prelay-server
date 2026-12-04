@@ -61,12 +61,30 @@ impl ActivityStore {
         now: chrono::DateTime<Utc>,
         retention: Duration,
     ) -> Result<u64, StorageError> {
+        self.delete_inactive_identities_excluding(now, retention, &[])
+            .await
+    }
+
+    pub async fn delete_inactive_identities_excluding(
+        &self,
+        now: chrono::DateTime<Utc>,
+        retention: Duration,
+        excluded: &[String],
+    ) -> Result<u64, StorageError> {
         let result = self
             .storage
-            .delete_inactive_identities(now, retention)
+            .delete_inactive_identities_excluding(now, retention, excluded)
             .await?;
         self.remove_rollout_files(&result.rollout_paths).await;
         Ok(result.deleted)
+    }
+
+    pub async fn inactive_identity_ids(
+        &self,
+        now: chrono::DateTime<Utc>,
+        retention: Duration,
+    ) -> Result<Vec<String>, StorageError> {
+        self.storage.inactive_identity_ids(now, retention).await
     }
 
     pub async fn record_completed(

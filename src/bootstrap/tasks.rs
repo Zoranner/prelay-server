@@ -1,17 +1,18 @@
 use crate::{
     outbound::integrations::client_update::ClientUpdateCache, service::activity::ActivityStore,
-    service::cleanup::delete_expired_identities, store::storage::Storage,
+    service::cleanup::delete_expired_identities, service::recording::RecordingRuntime,
+    store::storage::Storage,
 };
 
 use super::diagnostics::{log_cleanup_failure, log_response_state_cleanup_failure};
 
-pub(super) fn spawn_identity_cleanup(activity_store: ActivityStore) {
+pub(super) fn spawn_identity_cleanup(activity_store: ActivityStore, recording: RecordingRuntime) {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(24 * 60 * 60));
         interval.tick().await;
         loop {
             interval.tick().await;
-            match delete_expired_identities(&activity_store).await {
+            match delete_expired_identities(&activity_store, Some(&recording)).await {
                 Ok(deleted) if deleted > 0 => {
                     tracing::info!(deleted, "deleted inactive identities");
                 }

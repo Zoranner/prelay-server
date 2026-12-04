@@ -87,13 +87,13 @@ pub async fn serve() -> anyhow::Result<()> {
     warn_incomplete_rollout_files(activity_store.rollouts()).await;
     warn_orphan_rollout_files(&activity_store).await;
     recording.start_materialization();
-    let deleted = delete_expired_identities(&activity_store)
+    let deleted = delete_expired_identities(&activity_store, Some(&recording))
         .await
         .map_err(handle_startup_cleanup_failure)?;
     if deleted > 0 {
         tracing::info!(deleted, "deleted inactive identities at startup");
     }
-    spawn_identity_cleanup(activity_store.clone());
+    spawn_identity_cleanup(activity_store.clone(), recording.clone());
     let deleted = storage
         .delete_expired_response_states(chrono::Utc::now())
         .await

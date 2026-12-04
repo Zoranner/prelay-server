@@ -13,6 +13,7 @@ impl RecordingRuntime {
         envelope: RecordEnvelope,
     ) -> Result<(), RecordingRuntimeError> {
         self.preflight()?;
+        let identity_id = envelope.identity_id.clone();
         let pending_state = pending_response_state(&envelope);
         if let Some(state) = pending_state.as_ref() {
             if self.inner.pending_response_states.len()
@@ -32,6 +33,9 @@ impl RecordingRuntime {
             }
         }
         let record = JournalRecord::from_envelope(envelope, self.inner.chunk_bytes)?;
+        // 记录一旦进入组提交就可能已经 durable，先登记身份欠账；
+        // 只有物化成功才会归还，清理任务据此跳过仍有待物化记录的身份。
+        self.inner.pending_identities.register(&identity_id);
         let commit = self.inner.commit.clone();
         let timeout = self.inner.commit_timeout;
         let receipt = tokio::task::spawn_blocking(move || {
@@ -74,6 +78,11 @@ impl RecordingRuntime {
             }
         }
         Ok(())
+    }
+
+    /// 返回候选身份中仍有已提交但未物化记录的身份。
+    pub(crate) fn pending_identities(&self, identity_ids: &[String]) -> Vec<String> {
+        self.inner.pending_identities.pending(identity_ids)
     }
 
     pub(crate) fn pending_response_state(

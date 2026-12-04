@@ -14,7 +14,7 @@ use crate::{
             payload::{RecordedContentEvent, TurnFinishedRecord, TurnStartedRecord, TurnTiming},
             record::{RecordEnvelope, RecordKind},
             sink::ActivityMaterializeSink,
-            PendingResponseStates,
+            PendingIdentities, PendingResponseStates,
         },
         rollout::RolloutStore,
         storage::{MasterKey, Storage},
@@ -61,7 +61,12 @@ async fn rewrites_the_activity_row_when_a_started_turn_was_already_finished() {
         ])
         .into_connection();
     let storage = Storage::from_connection(database.clone(), MasterKey::from_bytes([0; 32]));
-    let sink = ActivityMaterializeSink::new(storage, rollouts, PendingResponseStates::default());
+    let sink = ActivityMaterializeSink::new(
+        storage,
+        rollouts,
+        PendingResponseStates::default(),
+        PendingIdentities::default(),
+    );
     let envelope = RecordEnvelope::from_payload(
         "activity-replayed-start",
         "identity-1",
@@ -145,7 +150,12 @@ async fn completes_a_finished_turn_whose_activity_row_was_never_written() {
         )])]])
         .into_connection();
     let storage = Storage::from_connection(database.clone(), MasterKey::from_bytes([0; 32]));
-    let sink = ActivityMaterializeSink::new(storage, rollouts, PendingResponseStates::default());
+    let sink = ActivityMaterializeSink::new(
+        storage,
+        rollouts,
+        PendingResponseStates::default(),
+        PendingIdentities::default(),
+    );
     let envelope = RecordEnvelope::from_payload(
         "activity-missing-row",
         "identity-1",

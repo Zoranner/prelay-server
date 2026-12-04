@@ -19,7 +19,7 @@ use crate::{
             },
             record::{RecordEnvelope, RecordKind},
             sink::ActivityMaterializeSink,
-            PendingResponseStates,
+            PendingIdentities, PendingResponseStates,
         },
         rollout::{RolloutStore, StartedTurnMaterialization, TimedContentDraft},
         storage::{MasterKey, Storage},
@@ -32,7 +32,12 @@ async fn rejects_a_malformed_provider_observation() {
     let database = MockDatabase::new(DbBackend::Postgres).into_connection();
     let storage = Storage::from_connection(database, MasterKey::from_bytes([0; 32]));
     let rollouts = RolloutStore::new(directory.path().to_path_buf());
-    let sink = ActivityMaterializeSink::new(storage, rollouts, PendingResponseStates::default());
+    let sink = ActivityMaterializeSink::new(
+        storage,
+        rollouts,
+        PendingResponseStates::default(),
+        PendingIdentities::default(),
+    );
     let envelope = RecordEnvelope::from_payload(
         "activity-1",
         "identity-1",
@@ -60,7 +65,12 @@ async fn materializes_a_provider_observation_without_blocking_the_batch() {
         .into_connection();
     let storage = Storage::from_connection(database.clone(), MasterKey::from_bytes([0; 32]));
     let rollouts = RolloutStore::new(directory.path().to_path_buf());
-    let sink = ActivityMaterializeSink::new(storage, rollouts, PendingResponseStates::default());
+    let sink = ActivityMaterializeSink::new(
+        storage,
+        rollouts,
+        PendingResponseStates::default(),
+        PendingIdentities::default(),
+    );
     let observed_at = "2026-11-17T12:00:00+08:00";
     let envelope = RecordEnvelope::from_payload(
         "observation-1",
@@ -109,8 +119,12 @@ async fn materializes_a_started_stream_turn_as_a_writing_placeholder() {
         .into_connection();
     let storage = Storage::from_connection(database.clone(), MasterKey::from_bytes([0; 32]));
     let rollouts = RolloutStore::new(directory.path().to_path_buf());
-    let sink =
-        ActivityMaterializeSink::new(storage, rollouts.clone(), PendingResponseStates::default());
+    let sink = ActivityMaterializeSink::new(
+        storage,
+        rollouts.clone(),
+        PendingResponseStates::default(),
+        PendingIdentities::default(),
+    );
     let envelope = RecordEnvelope::from_payload(
         "activity-stream-sink",
         "identity-1",
@@ -197,8 +211,12 @@ async fn materializes_a_finished_stream_turn_and_updates_the_activity() {
         )])]])
         .into_connection();
     let storage = Storage::from_connection(database.clone(), MasterKey::from_bytes([0; 32]));
-    let sink =
-        ActivityMaterializeSink::new(storage, rollouts.clone(), PendingResponseStates::default());
+    let sink = ActivityMaterializeSink::new(
+        storage,
+        rollouts.clone(),
+        PendingResponseStates::default(),
+        PendingIdentities::default(),
+    );
     let envelope = RecordEnvelope::from_payload(
         "activity-stream-sink",
         "identity-1",

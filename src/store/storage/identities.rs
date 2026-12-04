@@ -116,7 +116,32 @@ impl Storage {
         now: DateTime<Utc>,
         retention: Duration,
     ) -> Result<DeleteInactiveResult, StorageError> {
-        delete_inactive(&self.db, now, retention).await
+        delete_inactive(&self.db, now, retention, &[]).await
+    }
+
+    /// 删除不活跃身份，但跳过 `excluded` 中仍有待物化记录的身份。
+    pub async fn delete_inactive_identities_excluding(
+        &self,
+        now: DateTime<Utc>,
+        retention: Duration,
+        excluded: &[String],
+    ) -> Result<DeleteInactiveResult, StorageError> {
+        delete_inactive(&self.db, now, retention, excluded).await
+    }
+
+    pub async fn inactive_identity_ids(
+        &self,
+        now: DateTime<Utc>,
+        retention: Duration,
+    ) -> Result<Vec<String>, StorageError> {
+        let cutoff = (now - retention).to_rfc3339();
+        Ok(identities::Entity::find()
+            .filter(identities::Column::LastActiveAt.lte(cutoff))
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(|identity| identity.id)
+            .collect())
     }
 }
 
@@ -274,11 +299,15 @@ pub(crate) async fn delete_inactive(
     db: &DatabaseConnection,
     now: DateTime<Utc>,
     retention: Duration,
+    excluded: &[String],
 ) -> Result<DeleteInactiveResult, StorageError> {
     let cutoff = (now - retention).to_rfc3339();
     let transaction = db.begin().await?;
-    let identity_ids = identities::Entity::find()
-        .filter(identities::Column::LastActiveAt.lte(cutoff))
+    let mut query = identities::Entity::find().filter(identities::Column::LastActiveAt.lte(cutoff));
+    if !excluded.is_empty() {
+        query = query.filter(identities::Column::Id.is_not_in(excluded.to_vec()));
+    }
+    let identity_ids = query
         .all(&transaction)
         .await?
         .into_iter()

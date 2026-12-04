@@ -10,6 +10,7 @@ use crate::{
                 ProviderObservationRecord, RecordedContentEvent, ResponseStateRecord,
                 TurnCompletedRecord, TurnFinishedRecord, TurnStartedRecord,
             },
+            pending_identities::PendingIdentities,
             pending_response_states::PendingResponseStates,
             record::{RecordEnvelope, RecordKind},
         },
@@ -28,6 +29,7 @@ pub(crate) struct ActivityMaterializeSink {
     storage: Storage,
     rollouts: RolloutStore,
     pending_response_states: PendingResponseStates,
+    pending_identities: PendingIdentities,
 }
 
 impl ActivityMaterializeSink {
@@ -35,11 +37,13 @@ impl ActivityMaterializeSink {
         storage: Storage,
         rollouts: RolloutStore,
         pending_response_states: PendingResponseStates,
+        pending_identities: PendingIdentities,
     ) -> Self {
         Self {
             storage,
             rollouts,
             pending_response_states,
+            pending_identities,
         }
     }
 }
@@ -49,7 +53,15 @@ impl MaterializeSink for ActivityMaterializeSink {
         let storage = self.storage.clone();
         let rollouts = self.rollouts.clone();
         let pending = self.pending_response_states.clone();
-        Box::pin(async move { apply_record(storage, rollouts, pending, record).await })
+        let pending_identities = self.pending_identities.clone();
+        let identity_id = record.identity_id.clone();
+        Box::pin(async move {
+            let result = apply_record(storage, rollouts, pending, record).await;
+            if result.is_ok() {
+                pending_identities.resolve(&identity_id);
+            }
+            result
+        })
     }
 }
 

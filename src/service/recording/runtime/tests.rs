@@ -160,6 +160,11 @@ async fn commits_an_envelope_and_exposes_response_state_before_materialization()
         .expect("pending response state");
     assert_eq!(state.response_id, "resp_commit");
     assert!(runtime.health_snapshot().durable_sequence > 0);
+    assert_eq!(
+        runtime.pending_identities(&["identity-commit".to_string()]),
+        vec!["identity-commit".to_string()],
+        "a committed record must keep its identity out of cleanup until materialized"
+    );
     runtime.shutdown().await;
 }
 

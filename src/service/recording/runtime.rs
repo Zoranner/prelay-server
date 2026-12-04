@@ -12,7 +12,7 @@ use tokio::{sync::oneshot, task::JoinHandle};
 use crate::store::{
     recording_journal::{
         ActivityMaterializeSink, GroupCommitHandle, GroupCommitter, JournalCipher, Materializer,
-        PendingResponseStates, RecordingJournalWriter,
+        PendingIdentities, PendingResponseStates, RecordingJournalWriter,
     },
     rollout::RolloutStore,
     storage::{MasterKey, Storage},
@@ -51,6 +51,7 @@ struct RuntimeInner {
     response_state_cache_max_entries: usize,
     health: Arc<RuntimeHealth>,
     pending_response_states: PendingResponseStates,
+    pending_identities: PendingIdentities,
     materializer_start: Mutex<Option<oneshot::Sender<()>>>,
     shutdown: Mutex<Option<oneshot::Sender<()>>>,
     materializer_task: Mutex<Option<JoinHandle<()>>>,
@@ -94,10 +95,12 @@ impl RecordingRuntime {
             config.segment_bytes,
         )?;
         let pending_response_states = PendingResponseStates::default();
+        let pending_identities = PendingIdentities::default();
         let sink = Arc::new(ActivityMaterializeSink::new(
             storage,
             rollouts,
             pending_response_states.clone(),
+            pending_identities.clone(),
         ));
         let mut materializer = Materializer::open(&config.journal_dir, Arc::clone(&sink))
             .map_err(|error| RecordingRuntimeError::Materializer(error.to_string()))?;
@@ -237,6 +240,7 @@ impl RecordingRuntime {
                 response_state_cache_max_entries: RESPONSE_STATE_CACHE_MAX_ENTRIES,
                 health,
                 pending_response_states,
+                pending_identities,
                 materializer_start: Mutex::new(Some(start_tx)),
                 shutdown: Mutex::new(Some(shutdown_tx)),
                 materializer_task: Mutex::new(Some(task)),

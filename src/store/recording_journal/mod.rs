@@ -6,6 +6,7 @@ mod journal;
 mod layout;
 mod materializer;
 mod payload;
+mod pending_identities;
 mod pending_response_states;
 mod reader;
 mod record;
@@ -22,6 +23,7 @@ pub(crate) use payload::{
     ProviderObservationRecord, RecordedContentEvent, ResponseStateRecord, TurnCompletedRecord,
     TurnFinishedRecord, TurnStartedRecord, TurnTiming,
 };
+pub(crate) use pending_identities::PendingIdentities;
 pub(crate) use pending_response_states::PendingResponseStates;
 pub(crate) use record::{RecordEnvelope, RecordKind};
 pub(crate) use sink::ActivityMaterializeSink;
