@@ -5,7 +5,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use prelay_protocol::ProviderProtocol;
+use prelay_protocol::{ProviderProtocol, ProviderRating};
 use prelay_server::domain::catalog::{
     CatalogRequestHeaderValue, ProviderCatalog, ProviderStatus, QuotaAdapterKind, QuotaAuth,
 };
@@ -129,6 +129,66 @@ url = "https://example.test/quota"
 
     let error = ProviderCatalog::load(&directory).expect_err("unknown adapter is rejected");
     assert!(error.to_string().contains("额度适配器"));
+}
+
+#[test]
+fn loads_a_provider_rating_from_the_catalog() {
+    let directory = write_catalog(
+        "",
+        "",
+        r#"
+[[providers]]
+id = "test"
+name = "Test"
+rating = "AA"
+auth_scheme = "bearer"
+base_url = "https://example.test/v1"
+protocols = ["chat_completions"]
+"#,
+    );
+
+    let catalog = ProviderCatalog::load(&directory).expect("load rated provider");
+    let provider = catalog.provider("test").expect("provider");
+    assert_eq!(provider.rating, Some(ProviderRating::Aa));
+}
+
+#[test]
+fn rejects_an_unknown_provider_rating() {
+    let directory = write_catalog(
+        "",
+        "",
+        r#"
+[[providers]]
+id = "test"
+name = "Test"
+rating = "S"
+auth_scheme = "bearer"
+base_url = "https://example.test/v1"
+protocols = ["chat_completions"]
+"#,
+    );
+
+    let error = ProviderCatalog::load(&directory).expect_err("unknown rating is rejected");
+    assert!(error.to_string().contains("评级无效"));
+}
+
+#[test]
+fn deployment_catalog_assigns_provider_ratings() {
+    let catalog =
+        ProviderCatalog::load(Path::new("config/catalog")).expect("load deployment catalog");
+
+    for (provider_id, rating) in [
+        ("deepseek", ProviderRating::Aaa),
+        ("bigmodel_coding_plan", ProviderRating::Aa),
+        ("kimi", ProviderRating::Aa),
+        ("minimax", ProviderRating::Aa),
+        ("commandcode", ProviderRating::A),
+        ("opencode_go", ProviderRating::Aaa),
+        ("gotoken", ProviderRating::C),
+    ] {
+        let provider = catalog.provider(provider_id).expect("provider");
+        assert_eq!(provider.rating, Some(rating), "{provider_id} rating");
+    }
 }
 
 #[test]

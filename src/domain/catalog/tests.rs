@@ -1,3 +1,5 @@
+use prelay_protocol::ProviderRating;
+
 use super::ProviderCatalog;
 
 fn catalog() -> ProviderCatalog {
@@ -60,4 +62,24 @@ fn hides_retired_providers_from_catalog_responses() {
     assert!(deprecated.deprecated);
     assert!(catalog.provider_response("retired_relay").is_none());
     assert!(catalog.provider_response("legacy_relay").is_some());
+}
+
+#[test]
+fn provider_response_carries_the_catalog_rating() {
+    let catalog = catalog();
+
+    assert_eq!(
+        catalog
+            .provider_response("deepseek")
+            .expect("rated provider")
+            .rating,
+        Some(ProviderRating::Aa)
+    );
+    assert_eq!(
+        catalog
+            .provider_response("openai")
+            .expect("unrated provider")
+            .rating,
+        None
+    );
 }

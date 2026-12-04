@@ -70,6 +70,7 @@ pub(super) fn provider_response(provider: &CatalogProvider) -> CatalogProviderRe
     CatalogProviderResponse {
         id: provider.id.clone(),
         name: provider.name.clone(),
+        rating: provider.rating,
         auth_scheme: provider.auth_scheme,
         base_url: provider.base_url.clone(),
         protocols: provider.protocols.clone(),

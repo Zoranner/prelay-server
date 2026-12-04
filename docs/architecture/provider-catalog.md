@@ -108,6 +108,16 @@ images_generations = "https://provider.example/v1"
 
 `protocols` 必须按 `chat_completions`、`responses`、`images_generations` 的相对顺序排列。图像生成模型引用存在时，供应商必须声明 `images_generations`。两类引用分别只能指向对应目录中的模型，不能重复或交叉引用。
 
+供应商条目可以声明可选的可信度分级，取值为 `AAA`、`AA`、`A`、`B`、`C`，缺省表示未评级：
+
+```toml
+[[providers]]
+id = "deepseek"
+rating = "AA"
+```
+
+评级是内部选型标签，各档含义由目录维护者自行约定，与金融信用评级无关。它只随目录接口下发给客户端展示，不参与路由、鉴权、额度或故障切换；未知取值会让服务在启动时拒绝该目录。
+
 同一模型在不同平台的上游名称不同时，供应商条目补充该供应商使用的上游模型名，其余情况不需要声明：
 
 ```toml

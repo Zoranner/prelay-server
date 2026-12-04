@@ -1,6 +1,7 @@
 [[providers]]
 id = "gotoken"
 name = "GoToken 套餐"
+rating = "C"
 auth_scheme = "bearer"
 base_url = "https://gotoken.cc"
 status = "deprecated"
@@ -28,6 +29,7 @@ images_generations = "https://gotoken.cc/v1"
 [[providers]]
 id = "deepseek"
 name = "DeepSeek 开放平台"
+rating = "AAA"
 auth_scheme = "bearer"
 base_url = "https://api.deepseek.com/v1"
 protocols = ["chat_completions", "responses"]
@@ -45,6 +47,7 @@ timeout_secs = 8
 [[providers]]
 id = "bigmodel_coding_plan"
 name = "GLM Coding Plan"
+rating = "AA"
 auth_scheme = "bearer"
 base_url = "https://open.bigmodel.cn/api/v1"
 protocols = ["chat_completions", "responses"]
@@ -59,6 +62,7 @@ timeout_secs = 8
 [[providers]]
 id = "kimi"
 name = "Kimi Code"
+rating = "AA"
 auth_scheme = "bearer"
 base_url = "https://api.kimi.com/coding/v1"
 protocols = ["chat_completions", "responses"]
@@ -75,6 +79,7 @@ timeout_secs = 8
 [[providers]]
 id = "minimax"
 name = "MiniMax Token Plan"
+rating = "AA"
 auth_scheme = "bearer"
 base_url = "https://api.minimax.cn/v1"
 protocols = ["chat_completions", "responses"]
@@ -89,6 +94,7 @@ timeout_secs = 8
 [[providers]]
 id = "commandcode"
 name = "Command Code"
+rating = "A"
 auth_scheme = "bearer"
 base_url = "https://api.commandcode.ai/provider/v1"
 protocols = ["chat_completions", "responses"]
@@ -126,6 +132,7 @@ MiniMax-M3 = "MiniMaxAI/MiniMax-M3"
 [[providers]]
 id = "opencode_go"
 name = "OpenCode Go"
+rating = "AAA"
 auth_scheme = "bearer"
 base_url = "https://opencode.ai/inference/go/openai/v1"
 protocols = ["chat_completions", "responses"]

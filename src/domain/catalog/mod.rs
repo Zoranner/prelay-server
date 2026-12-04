@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use axum::http::header::HeaderName;
 use prelay_protocol::{
     CatalogImageGenerationModelResponse, CatalogLanguageModelResponse, CatalogProviderResponse,
-    ProviderAuthScheme, ProviderCatalogResponse, ProviderProtocol,
+    ProviderAuthScheme, ProviderCatalogResponse, ProviderProtocol, ProviderRating,
 };
 use serde::Deserialize;
 
@@ -83,6 +83,8 @@ pub struct CatalogTruncationPolicy {
 pub struct CatalogProvider {
     pub id: String,
     pub name: String,
+    /// 目录声明的可信度分级；缺省表示未评级。
+    pub rating: Option<ProviderRating>,
     pub auth_scheme: ProviderAuthScheme,
     pub base_url: String,
     pub protocols: Vec<ProviderProtocol>,
@@ -225,6 +227,8 @@ pub(super) struct RawImageGenerationModel {
 pub(super) struct RawProvider {
     pub(super) id: String,
     pub(super) name: String,
+    #[serde(default)]
+    pub(super) rating: Option<String>,
     pub(super) auth_scheme: ProviderAuthScheme,
     pub(super) base_url: String,
     pub(super) protocols: Vec<ProviderProtocol>,

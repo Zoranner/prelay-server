@@ -4,9 +4,9 @@ use axum::http::header::{HeaderName, HeaderValue, AUTHORIZATION, PROXY_AUTHORIZA
 
 use super::{
     CatalogQuota, CatalogRequestHeader, CatalogRequestHeaderValue, ProviderCatalogError,
-    ProviderProtocol, QuotaAdapterKind, QuotaAuth, RawImageGenerationModel, RawLanguageModel,
-    RawProvider, RawProviderQuota, RawRequestHeaderValue, INPUT_MODALITIES, OUTPUT_MODALITIES,
-    REASONING_EFFORTS,
+    ProviderProtocol, ProviderRating, QuotaAdapterKind, QuotaAuth, RawImageGenerationModel,
+    RawLanguageModel, RawProvider, RawProviderQuota, RawRequestHeaderValue, INPUT_MODALITIES,
+    OUTPUT_MODALITIES, REASONING_EFFORTS,
 };
 
 pub(super) fn validate_language_model(
@@ -242,6 +242,34 @@ pub(super) fn validate_provider_model_references<T>(
         }
     }
     Ok(())
+}
+
+pub(super) fn validate_provider_rating(
+    provider_id: &str,
+    rating: Option<&str>,
+) -> Result<Option<ProviderRating>, ProviderCatalogError> {
+    let Some(raw) = rating else {
+        return Ok(None);
+    };
+    let value = raw.trim();
+    if value.is_empty() {
+        return Err(ProviderCatalogError(format!(
+            "供应商 {provider_id} 的评级不能为空"
+        )));
+    }
+    let rating = match value {
+        "AAA" => ProviderRating::Aaa,
+        "AA" => ProviderRating::Aa,
+        "A" => ProviderRating::A,
+        "B" => ProviderRating::B,
+        "C" => ProviderRating::C,
+        _ => {
+            return Err(ProviderCatalogError(format!(
+                "供应商 {provider_id} 的评级无效: {value}，可选 AAA、AA、A、B、C"
+            )));
+        }
+    };
+    Ok(Some(rating))
 }
 
 pub(super) fn validate_request_headers(

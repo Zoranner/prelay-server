@@ -3,6 +3,7 @@
 [[providers]]
 id = "deepseek"
 name = "DeepSeek"
+rating = "AA"
 auth_scheme = "bearer"
 base_url = "https://api.deepseek.example/v1"
 protocols = ["chat_completions"]

@@ -162,6 +162,7 @@ pub(super) fn load_providers(
         let id = required_value("供应商 ID", &provider.id)?;
         let name = required_value("供应商名称", &provider.name)?;
         let base_url = required_value("供应商默认 URL", &provider.base_url)?;
+        let rating = validation::validate_provider_rating(&id, provider.rating.as_deref())?;
         validation::validate_protocols(&id, &provider.protocols)?;
         let protocol_base_urls =
             validation::validate_protocol_base_urls(&id, &provider, &base_url)?;
@@ -198,6 +199,7 @@ pub(super) fn load_providers(
             CatalogProvider {
                 id,
                 name,
+                rating,
                 auth_scheme: provider.auth_scheme,
                 base_url,
                 protocols: provider.protocols,
