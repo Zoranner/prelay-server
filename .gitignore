@@ -22,6 +22,9 @@
 *.profdata
 /coverage/
 
+# TLA+ model checker state dumps
+docs/verification/tla/states/
+
 .env
 .env.*
 !/deploy/.env.example
