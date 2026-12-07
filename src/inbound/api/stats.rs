@@ -124,6 +124,13 @@ struct RequestQuery {
     limit: Option<usize>,
 }
 
+/// 活动列表单次最多返回的条数，避免客户端用超大 limit 拉取整表。
+const MAX_ACTIVITY_LIMIT: usize = 500;
+
+fn activity_limit(limit: Option<usize>) -> usize {
+    limit.unwrap_or(100).min(MAX_ACTIVITY_LIMIT)
+}
+
 #[derive(Deserialize)]
 struct LeaderboardQuery {
     range: Option<StatsRange>,
@@ -141,7 +148,7 @@ async fn activities(
             .storage
             .list_activities_with_catalog(
                 &identity.id,
-                query.limit.unwrap_or(100),
+                activity_limit(query.limit),
                 &state.provider_catalog,
             )
             .await?,
@@ -199,4 +206,22 @@ async fn providers(
             )
             .await?,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{activity_limit, MAX_ACTIVITY_LIMIT};
+
+    #[test]
+    fn activity_limit_keeps_default_and_caps_oversized_requests() {
+        assert_eq!(activity_limit(None), 100);
+        assert_eq!(activity_limit(Some(0)), 0);
+        assert_eq!(activity_limit(Some(200)), 200);
+        assert_eq!(activity_limit(Some(MAX_ACTIVITY_LIMIT)), MAX_ACTIVITY_LIMIT);
+        assert_eq!(
+            activity_limit(Some(MAX_ACTIVITY_LIMIT + 1)),
+            MAX_ACTIVITY_LIMIT
+        );
+        assert_eq!(activity_limit(Some(usize::MAX)), MAX_ACTIVITY_LIMIT);
+    }
 }
