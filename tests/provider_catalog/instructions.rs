@@ -47,7 +47,7 @@ base_instructions = ""
     let instructions = directory.join("models/instructions");
     fs::create_dir_all(&instructions).expect("create instructions directory");
     fs::write(instructions.join("text-model.md"), "File instructions.\n")
-        .expect("write instruction template");
+        .expect("write instruction file");
 
     let catalog = ProviderCatalog::load(&directory).expect("load catalog");
 
@@ -75,7 +75,7 @@ base_instructions = "Configured instructions."
     let instructions = directory.join("models/instructions");
     fs::create_dir_all(&instructions).expect("create instructions directory");
     fs::write(instructions.join("text-model.md"), "File instructions.\n")
-        .expect("write instruction template");
+        .expect("write instruction file");
 
     let catalog = ProviderCatalog::load(&directory).expect("load catalog");
 
@@ -102,7 +102,7 @@ display_name = "Text model"
     let instructions = directory.join("models/instructions");
     fs::create_dir_all(&instructions).expect("create instructions directory");
     fs::write(instructions.join("_default.md"), "Default instructions.\n")
-        .expect("write default instruction template");
+        .expect("write default instruction file");
 
     let catalog = ProviderCatalog::load(&directory).expect("load catalog");
 
@@ -129,9 +129,9 @@ display_name = "Text model"
     let instructions = directory.join("models/instructions");
     fs::create_dir_all(&instructions).expect("create instructions directory");
     fs::write(instructions.join("text-model.md"), "File instructions.\n")
-        .expect("write instruction template");
+        .expect("write instruction file");
     fs::write(instructions.join("_default.md"), "Default instructions.\n")
-        .expect("write default instruction template");
+        .expect("write default instruction file");
 
     let catalog = ProviderCatalog::load(&directory).expect("load catalog");
 
@@ -168,8 +168,8 @@ display_name = "Text model"
 }
 
 #[test]
-fn deepseek_templates_cover_runtime_contract_without_team_rules() {
-    let templates = [
+fn customized_instructions_cover_runtime_contract_without_team_rules() {
+    let instruction_files = [
         (
             "deepseek-flash",
             include_str!("../../config/catalog/models/instructions/deepseek-flash.md"),
@@ -180,7 +180,7 @@ fn deepseek_templates_cover_runtime_contract_without_team_rules() {
         ),
     ];
 
-    for (name, instructions) in templates {
+    for (name, instructions) in instruction_files {
         for required in [
             "apply_patch",
             "AGENTS.md",
@@ -236,6 +236,6 @@ fn deepseek_templates_cover_runtime_contract_without_team_rules() {
     assert_eq!(
         include_str!("../../config/catalog/models/instructions/deepseek-flash.md"),
         include_str!("../../config/catalog/models/instructions/deepseek-v4-pro.md"),
-        "两份 DeepSeek 模板应保持一致"
+        "两份 DeepSeek 基础指令应保持一致"
     );
 }
