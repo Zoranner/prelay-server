@@ -1,12 +1,22 @@
+use std::collections::HashSet;
+
 use crate::{domain::activity::rollout::RolloutError, store::storage::StorageError};
 
 use super::ActivityStore;
+
+/// 一次布局对账的结果。
+struct ReconcileOutcome {
+    relocated: u64,
+    removed: u64,
+    skipped_identities: usize,
+}
 
 impl ActivityStore {
     /// 把旧的扁平线程文件迁移到 `identity/YYYY/MM/DD/`。
     ///
     /// 文件移动完成后才更新数据库路径；进程在任意一步中断时，启动清单会保留下来，
-    /// 下一次启动可以继续完成移动和路径更新。
+    /// 下一次启动可以继续完成移动和路径更新。对账找不到正文文件的索引行直接删除，
+    /// 布局标记只表示迁移已经执行，不会被已经删掉的历史文件永久卡住。
     pub async fn migrate_rollout_layout(&self) -> Result<u64, StorageError> {
         let marker = self.storage.rollout_layout_migrated().await?;
         let preferred_dates = if marker {
@@ -55,76 +65,73 @@ impl ActivityStore {
                 .map_err(rollout_error)?;
             moved = migration.moves.len() as u64;
         }
-        let reconciled = if marker {
-            0
+        let (reconciled, removed, skipped_identities) = if marker {
+            (0, 0, 0)
         } else {
-            let (reconciled, unresolved) = self.reconcile_rollout_paths().await?;
-            if unresolved == 0 {
+            let outcome = self.reconcile_rollout_paths().await?;
+            if outcome.skipped_identities == 0 {
                 self.storage.mark_rollout_layout_migrated().await?;
             } else {
                 tracing::warn!(
-                    unresolved,
-                    "rollout layout reconciliation left unresolved database paths; will retry next startup"
+                    skipped_identities = outcome.skipped_identities,
+                    "rollout layout reconciliation skipped identities without a directory; will retry next startup"
                 );
             }
-            reconciled
+            (
+                outcome.relocated,
+                outcome.removed,
+                outcome.skipped_identities,
+            )
         };
-        tracing::info!(moved, reconciled, "rollout layout migration completed");
+        tracing::info!(
+            moved,
+            reconciled,
+            removed,
+            skipped_identities,
+            "rollout layout migration completed"
+        );
         Ok(moved + reconciled)
     }
 
-    async fn reconcile_rollout_paths(&self) -> Result<(u64, usize), StorageError> {
+    async fn reconcile_rollout_paths(&self) -> Result<ReconcileOutcome, StorageError> {
         let threads = self.storage.list_rollout_thread_paths().await?;
         let untracked = self.storage.list_untracked_rollout_paths().await?;
         let mut updates = Vec::new();
-        let mut unresolved = 0;
+        let mut obsolete = Vec::new();
+        let mut skipped = HashSet::new();
         for thread in threads {
             for path in &thread.paths {
                 if self.rollouts.path_exists(path) {
                     continue;
                 }
                 let file_name = path.rsplit('/').next().unwrap_or_default();
-                if file_name.is_empty() {
-                    unresolved += 1;
-                    continue;
-                }
                 match self.rollouts.locate_thread_file(
                     &thread.identity_id,
                     &thread.thread_id,
                     file_name,
                 ) {
                     Ok(Some(candidate)) => updates.push((path.clone(), candidate)),
-                    Ok(None) => {
-                        tracing::warn!(
-                            identity_id = %thread.identity_id,
-                            thread_id = %thread.thread_id,
-                            database_path = %path,
-                            "could not find the rollout file for a database path"
-                        );
-                        unresolved += 1;
-                    }
-                    Err(RolloutError::InvalidPath(_)) => {
-                        tracing::warn!(
-                            identity_id = %thread.identity_id,
-                            thread_id = %thread.thread_id,
-                            database_path = %path,
-                            "rollout path contains an unsafe identity or thread id"
-                        );
-                        unresolved += 1;
+                    // 主文件不在但 `.recovered` 分段还在时正文仍可读，不能删索引。
+                    Ok(None)
+                        if self
+                            .rollouts
+                            .thread_content_exists(&thread.identity_id, &thread.thread_id) => {}
+                    Ok(None) | Err(RolloutError::InvalidPath(_)) => {
+                        self.queue_missing(&mut obsolete, &mut skipped, &thread.identity_id, path)
                     }
                     Err(error) => return Err(rollout_error(error)),
                 }
             }
         }
-        // 旧活动行可能没有 thread_id，只剩数据库里的扁平路径。迁移清单已经移动
-        // 过文件时，按路径里的文件名扫描身份目录，定位文件当前所在的日期目录。
+        // 旧活动行可能没有 thread_id，只剩数据库里的扁平路径。文件被搬到日期目录时
+        // 按文件名再定位一次；仍然找不到就作为失效索引删除。
         for (identity_id, path) in untracked {
             if self.rollouts.path_exists(&path) {
                 continue;
             }
             let file_name = path.rsplit('/').next().unwrap_or_default();
             if file_name.is_empty() {
-                unresolved += 1;
+                self.queue_missing(&mut obsolete, &mut skipped, &identity_id, &path);
                 continue;
             }
             match self
@@ -132,19 +139,33 @@ impl ActivityStore {
                 .locate_thread_file_by_name(&identity_id, file_name)
             {
                 Ok(Some(candidate)) => updates.push((path, candidate)),
-                Ok(None) => {
-                    tracing::warn!(
-                        identity_id = %identity_id,
-                        database_path = %path,
-                        "could not find the rollout file for an activity without a thread id"
-                    );
-                    unresolved += 1;
-                }
+                Ok(None) => self.queue_missing(&mut obsolete, &mut skipped, &identity_id, &path),
                 Err(error) => return Err(rollout_error(error)),
             }
         }
         self.storage.update_rollout_paths(&updates).await?;
-        Ok((updates.len() as u64, unresolved))
+        let removed = self.storage.delete_activity_rollouts(&obsolete).await?;
+        Ok(ReconcileOutcome {
+            relocated: updates.len() as u64,
+            removed,
+            skipped_identities: skipped.len(),
+        })
+    }
+
+    /// 正文文件已经不存在时丢弃索引行。身份目录本身不存在说明目录或卷没挂好，
+    /// 这时删除会把整批索引误当垃圾清掉，留给下一次启动重试。
+    fn queue_missing(
+        &self,
+        obsolete: &mut Vec<(String, String)>,
+        skipped: &mut HashSet<String>,
+        identity_id: &str,
+        path: &str,
+    ) {
+        if self.rollouts.identity_dir_exists(identity_id) {
+            obsolete.push((identity_id.to_string(), path.to_string()));
+        } else {
+            skipped.insert(identity_id.to_string());
+        }
     }
 }
 

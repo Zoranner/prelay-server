@@ -5,6 +5,7 @@ use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use super::{Storage, StorageError};
 
 const ROLLOUT_LAYOUT_MARKER: &str = "activity_rollout_date_layout_v1";
+const ROLLOUT_PATH_BATCH: usize = 500;
 
 #[derive(Debug, Clone)]
 pub(crate) struct RolloutThreadPaths {
@@ -110,7 +111,7 @@ impl Storage {
         &self,
         moves: &[(String, String)],
     ) -> Result<(), StorageError> {
-        for chunk in moves.chunks(500) {
+        for chunk in moves.chunks(ROLLOUT_PATH_BATCH) {
             let mut sql = String::from(
                 "UPDATE activity_rollouts AS a SET rollout_path = v.new_path \
                  FROM (VALUES ",
@@ -136,5 +137,45 @@ impl Storage {
                 .await?;
         }
         Ok(())
+    }
+
+    /// 删除正文文件已经不存在、也无法重新定位的活动索引行。
+    ///
+    /// 按身份和路径匹配：旧布局的路径没有身份前缀，只按路径删除会跨身份误删。
+    pub(crate) async fn delete_activity_rollouts(
+        &self,
+        targets: &[(String, String)],
+    ) -> Result<u64, StorageError> {
+        let mut removed = 0;
+        for chunk in targets.chunks(ROLLOUT_PATH_BATCH) {
+            let mut sql = String::from("DELETE FROM activity_rollouts AS a USING (VALUES ");
+            let mut values = Vec::with_capacity(chunk.len() * 2);
+            for (index, (identity_id, path)) in chunk.iter().enumerate() {
+                if index > 0 {
+                    sql.push(',');
+                }
+                let identity_parameter = index * 2 + 1;
+                let path_parameter = index * 2 + 2;
+                sql.push_str(&format!(
+                    "(${identity_parameter}::text, ${path_parameter}::text)"
+                ));
+                values.push(identity_id.clone().into());
+                values.push(path.clone().into());
+            }
+            sql.push_str(
+                ") AS v(identity_id, path) \
+                 WHERE a.identity_id = v.identity_id AND a.rollout_path = v.path",
+            );
+            removed += self
+                .db
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    sql,
+                    values,
+                ))
+                .await?
+                .rows_affected();
+        }
+        Ok(removed)
     }
 }

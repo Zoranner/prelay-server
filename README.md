@@ -128,7 +128,7 @@ Compose 固定拉取 `ghcr.io/zoranner/prelay-server:0.8.4`，并以只读方式
 
 旧线程没有 v1 文件头，按 legacy 读取，旧数据中缺失的 refusal、内置工具调用、附件或其他内容不会被伪造；续写时保留原前缀并在尾部追加 v1 事件。线程损坏时继续使用 `.recovered.jsonl` 分段；末尾半行会在后续请求中截断到最后一个完整换行，启动日志报告残留的不完整文件。`activity_rollouts.event_count` 表示该活动写入的事件行数，不包含线程文件头；完整文件的 `RolloutFile.line_count` 单独表示物理行数。正文不设应用层大小上限，也不做自动归档，磁盘容量和文件系统限制仍是物理边界。
 
-升级到日期目录布局时，服务会在开始监听前把身份目录下旧布局的扁平 `<thread_id>.jsonl`、`.recovered` 分段移动到创建日期目录，删除同目录旧索引，并更新 `activity_rollouts.rollout_path`。日期优先取 v1 文件头的 `created_at`；没有文件头的 legacy 文件优先取数据库最早活动时间，缺失时取文件首个事件时间，最后才取修改时间。首次升级会写入数据库布局标记；如果只恢复了数据库而没有恢复文件目录，启动时会扫描身份目录按实际文件位置对账并更新缺失的 `rollout_path`，旧活动行没有 `thread_id` 时从文件名推导线程 id。迁移清单 `.rollout-layout-migration.json` 在完成前保留，进程中断后下一次启动会继续；目标文件已存在或源/目标同时缺失时启动失败并保留清单，不会覆盖文件。升级前仍需同时备份 PostgreSQL 数据、`ACTIVITY_ROLLOUT_DIR` 和 `RECORDING_JOURNAL_DIR`。
+升级到日期目录布局时，服务会在开始监听前把身份目录下旧布局的扁平 `<thread_id>.jsonl`、`.recovered` 分段移动到创建日期目录，删除同目录旧索引，并更新 `activity_rollouts.rollout_path`。日期优先取 v1 文件头的 `created_at`；没有文件头的 legacy 文件优先取数据库最早活动时间，缺失时取文件首个事件时间，最后才取修改时间。首次升级会写入数据库布局标记；如果只恢复了数据库而没有恢复文件目录，启动时会扫描身份目录按实际文件位置对账并更新缺失的 `rollout_path`，旧活动行没有 `thread_id` 时从文件名推导线程 id。对账找不到、也无法重新定位的正文文件说明正文已经删除，对应的 `activity_rollouts` 行会被直接删除，不再阻塞布局标记；如果某个身份目录整个不存在（例如卷没挂载），该身份的行保持不动且不写标记，下次启动重试。迁移清单 `.rollout-layout-migration.json` 在完成前保留，进程中断后下一次启动会继续；目标文件已存在或源/目标同时缺失时启动失败并保留清单，不会覆盖文件。升级前仍需同时备份 PostgreSQL 数据、`ACTIVITY_ROLLOUT_DIR` 和 `RECORDING_JOURNAL_DIR`。
 
 目录由启动时读取的环境变量控制，修改后需要重启服务：
 

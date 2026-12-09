@@ -9,6 +9,8 @@ use crate::{
     store::rollout::RolloutStore,
 };
 
+mod missing;
+
 #[tokio::test]
 async fn migrates_flat_threads_and_updates_the_database_path() {
     let storage = crate::test_support::test_storage().await;
@@ -294,59 +296,7 @@ async fn reconciles_rollouts_without_a_thread_id_after_restoring_the_database() 
         .expect("read layout marker"));
 }
 
-#[tokio::test]
-async fn retries_the_layout_marker_when_an_untracked_rollout_file_is_missing() {
-    let storage = crate::test_support::test_storage().await;
-    let identity = storage
-        .register_identity(
-            "layout-missing-machine",
-            "S-layout-missing",
-            &crate::domain::identity::credential::generate_credential(),
-        )
-        .await
-        .expect("register identity");
-    let root = tempfile::tempdir().expect("temp rollout root");
-    fs::create_dir_all(root.path().join(&identity.identity_id)).expect("create identity dir");
-    storage
-        .insert_activity_with_rollout(
-            &identity.identity_id,
-            "activity-missing".to_string(),
-            test_activity(),
-            RolloutSummary {
-                activity_id: "activity-missing".to_string(),
-                thread_id: String::new(),
-                window_id: None,
-                generation: 0,
-                relative_path: format!("{}/thread-missing.jsonl", identity.identity_id),
-                status: RolloutStatus::Writing,
-                start_line: 1,
-                end_line: 1,
-                event_count: 0,
-                byte_size: 0,
-                sha256: "e".repeat(64),
-            },
-        )
-        .await
-        .expect("insert rollout without a thread id");
-
-    let activity_store = ActivityStore::new(
-        storage.clone(),
-        RolloutStore::new(root.path().to_path_buf()),
-    );
-    assert_eq!(
-        activity_store
-            .migrate_rollout_layout()
-            .await
-            .expect("reconcile missing rollout"),
-        0
-    );
-    assert!(!storage
-        .rollout_layout_migrated()
-        .await
-        .expect("read layout marker"));
-}
-
-fn test_activity() -> ActivityInsert {
+pub(super) fn test_activity() -> ActivityInsert {
     ActivityInsert {
         protocol_in: "responses".to_string(),
         protocol_out: "responses".to_string(),

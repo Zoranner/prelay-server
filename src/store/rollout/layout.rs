@@ -127,6 +127,14 @@ impl RolloutStore {
         }
     }
 
+    /// 线程是否存在可读内容，主文件或 `.recovered` 分段任一存在即成立。
+    pub(crate) fn thread_content_exists(&self, identity_id: &str, thread_id: &str) -> bool {
+        self.locate_thread_base(identity_id, thread_id)
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
     pub(crate) fn locate_thread_file_by_name(
         &self,
         identity_id: &str,

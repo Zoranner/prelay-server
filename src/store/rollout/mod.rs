@@ -264,6 +264,11 @@ impl RolloutStore {
             .is_ok_and(|path| path.is_file())
     }
 
+    pub(crate) fn identity_dir_exists(&self, identity_id: &str) -> bool {
+        self.checked_absolute_path(identity_id)
+            .is_ok_and(|path| path.is_dir())
+    }
+
     pub(super) fn lock_for(&self, path: &Path) -> Arc<AsyncMutex<()>> {
         let mut locks = self
             .locks
