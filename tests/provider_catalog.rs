@@ -72,6 +72,36 @@ fn deployment_catalog_uses_dedicated_gpt_instruction_templates() {
 }
 
 #[test]
+fn deployment_catalog_configures_gpt_6_3_astra() {
+    let catalog =
+        ProviderCatalog::load(Path::new("config/catalog")).expect("load deployment catalog");
+
+    let model = catalog
+        .language_model("gpt-6.3-astra")
+        .expect("gpt 6.3 astra model");
+    assert_eq!(model.display_name, "GPT-6.3 Astra");
+    assert_eq!(model.context_window, Some(272_000));
+    assert_eq!(model.max_context_window, Some(872_000));
+    assert_eq!(
+        model.reasoning_efforts,
+        Some(
+            ["low", "medium", "high", "xhigh", "max"]
+                .map(str::to_string)
+                .to_vec()
+        )
+    );
+    assert!(catalog.language_model("gpt-6.2-astra").is_none());
+
+    let provider = catalog
+        .provider("commandcode")
+        .expect("commandcode provider");
+    assert!(provider
+        .language_models
+        .iter()
+        .any(|id| id == "gpt-6.3-astra"));
+}
+
+#[test]
 fn deployment_catalog_excludes_retired_gpt_5_6_models() {
     let catalog =
         ProviderCatalog::load(Path::new("config/catalog")).expect("load deployment catalog");

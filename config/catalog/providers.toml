@@ -98,7 +98,7 @@ base_url = "https://api.commandcode.ai/provider/v1"
 protocols = ["chat_completions", "responses"]
 language_models = [
   "gpt-6-luna",
-  "gpt-6.2-astra",
+  "gpt-6.3-astra",
   "gpt-6.2-sol",
   "gpt-6.1-terra",
   "deepseek-flash",

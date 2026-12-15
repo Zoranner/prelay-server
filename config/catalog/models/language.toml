@@ -56,9 +56,9 @@ experimental_supported_tools = ["send_user_message_async", "clock"]
 minimal_client_version = "0.155.0"
 
 [[models]]
-id = "gpt-6.2-astra"
-display_name = "GPT-6.2 Astra"
-description = "Our most capable model for your hardest projects."
+id = "gpt-6.3-astra"
+display_name = "GPT-6.3 Astra"
+description = "Our most capable and intuitive model."
 reasoning_efforts = ["low", "medium", "high", "xhigh", "max"]
 default_reasoning_effort = "low"
 context_window = 272000
