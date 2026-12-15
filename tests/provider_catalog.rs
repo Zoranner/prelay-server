@@ -55,7 +55,7 @@ fn deployment_catalog_uses_dedicated_gpt_instruction_templates() {
 
     for model_id in [
         "gpt-6-luna",
-        "gpt-6.2-astra",
+        "gpt-6.3-astra",
         "gpt-6.2-sol",
         "gpt-6.1-terra",
     ] {
