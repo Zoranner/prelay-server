@@ -13,7 +13,7 @@ use crate::{
     },
     codec::bridge::stream::{native_chat_sse_with_stats, with_sse_keepalive},
     codec::providers::spec::{
-        provider_upstream_base_url, with_provider_headers, RequestHeaderContext,
+        provider_upstream_base_url, with_provider_headers, RequestHeaderContext, UpstreamProtocol,
     },
     domain::activity::rollout::SessionContext,
     domain::stats::ActivityInsert,
@@ -22,7 +22,7 @@ use crate::{
         auth::CurrentProtocolAccess,
         candidates::{StreamCompletion, StreamSettlement},
         endpoint_resolver::ResolvedEndpointProvider,
-        pacing::{pace_json_response, pace_sse_stream, OutputProtocol},
+        pacing::{pace_json_response, pace_sse_stream},
     },
     service::{
         failover::{failure_policy, upstream_status_policy},
@@ -205,7 +205,7 @@ pub(super) async fn create_chat_completion_with_candidate(
         let paced = pace_sse_stream(
             settlement.wrap(recorded),
             output_tokens_per_second,
-            OutputProtocol::ChatCompletions,
+            UpstreamProtocol::ChatCompletions,
         );
         let body = Body::from_stream(with_sse_keepalive(paced));
         return Ok(([(header::CONTENT_TYPE, "text/event-stream")], body).into_response());
@@ -279,6 +279,6 @@ pub(super) async fn create_chat_completion_with_candidate(
     Ok(pace_json_response(
         Json(response).into_response(),
         output_tokens_per_second,
-        OutputProtocol::ChatCompletions,
+        UpstreamProtocol::ChatCompletions,
     ))
 }

@@ -141,7 +141,8 @@ async fn exhausted_shared_quota_is_rejected_before_the_upstream_call() {
             "quota": {
                 "amount": 1,
                 "accumulate": "none"
-            }
+            },
+            "output_tokens_per_second": 1
         })),
     )
     .await;

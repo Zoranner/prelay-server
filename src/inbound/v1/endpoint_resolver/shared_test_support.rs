@@ -1,20 +1,19 @@
 use super::{test_endpoint_auth, TestEndpointAuth};
 
+pub(crate) struct SharedTestEndpointAuth {
+    pub(crate) owner: TestEndpointAuth,
+    pub(crate) grantee: TestEndpointAuth,
+}
+
 pub(crate) async fn create_shared_test_endpoint_auth(
     storage: &crate::store::storage::Storage,
     catalog: &crate::domain::catalog::ProviderCatalog,
     upstream: &str,
     output_tokens_per_second: u32,
 ) -> TestEndpointAuth {
-    create_shared_test_endpoint_auth_for(
-        storage,
-        catalog,
-        upstream,
-        "openai_compatible",
-        "deepseek-chat",
-        output_tokens_per_second,
-    )
-    .await
+    create_shared_test_endpoint_auth_pair(storage, catalog, upstream, output_tokens_per_second)
+        .await
+        .grantee
 }
 
 pub(crate) async fn create_shared_test_endpoint_auth_for(
@@ -25,6 +24,43 @@ pub(crate) async fn create_shared_test_endpoint_auth_for(
     model: &str,
     output_tokens_per_second: u32,
 ) -> TestEndpointAuth {
+    create_shared_test_endpoint_auth_pair_for(
+        storage,
+        catalog,
+        upstream,
+        provider_type,
+        model,
+        output_tokens_per_second,
+    )
+    .await
+    .grantee
+}
+
+pub(crate) async fn create_shared_test_endpoint_auth_pair(
+    storage: &crate::store::storage::Storage,
+    catalog: &crate::domain::catalog::ProviderCatalog,
+    upstream: &str,
+    output_tokens_per_second: u32,
+) -> SharedTestEndpointAuth {
+    create_shared_test_endpoint_auth_pair_for(
+        storage,
+        catalog,
+        upstream,
+        "openai_compatible",
+        "deepseek-chat",
+        output_tokens_per_second,
+    )
+    .await
+}
+
+pub(crate) async fn create_shared_test_endpoint_auth_pair_for(
+    storage: &crate::store::storage::Storage,
+    catalog: &crate::domain::catalog::ProviderCatalog,
+    upstream: &str,
+    provider_type: &str,
+    model: &str,
+    output_tokens_per_second: u32,
+) -> SharedTestEndpointAuth {
     let owner = storage
         .register_identity(
             "shared-owner-machine",
@@ -65,6 +101,20 @@ pub(crate) async fn create_shared_test_endpoint_auth_for(
         .await
         .expect("share provider with output speed");
 
+    let owner_endpoint = storage
+        .create_interface(
+            &owner.identity_id,
+            prelay_protocol::CreateEndpointRequest {
+                name: "Shared Owner Endpoint".to_string(),
+                protocol: Some("test".to_string()),
+                models: vec![prelay_protocol::EndpointModelInput {
+                    provider_id: provider_id.clone(),
+                    upstream_model: model.to_string(),
+                }],
+            },
+        )
+        .await
+        .expect("create owner endpoint");
     let grantee = storage
         .register_identity(
             "shared-grantee-machine",
@@ -87,5 +137,8 @@ pub(crate) async fn create_shared_test_endpoint_auth_for(
         )
         .await
         .expect("create shared endpoint");
-    test_endpoint_auth(grantee.identity_id, endpoint, vec![provider_id])
+    SharedTestEndpointAuth {
+        owner: test_endpoint_auth(owner.identity_id, owner_endpoint, vec![provider_id.clone()]),
+        grantee: test_endpoint_auth(grantee.identity_id, endpoint, vec![provider_id]),
+    }
 }

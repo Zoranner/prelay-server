@@ -120,6 +120,12 @@
 
 速度请求字段采用三态兼容语义。若直接使用普通可选字段，旧客户端保存共享设置时会因为缺省字段而清除速度；三态语义可以保留旧值，同时让新客户端明确清除。
 
+## 迁移映射
+
+| 旧结构 | 目标结构 | 职责变化 | 调用方 | 状态迁移 | 测试迁移 | 临时桥接 | 删除批次 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `inbound/v1/pacing.rs` 与 `pacing/json.rs` 中的 Chat、Responses 输出字段解析 | `codec/bridge/stream/output_tokens.rs` | 协议输出提取集中到 codec；节流层只消费 token 事件和调度延迟 | Chat、Responses 的流式与非流式接线 | 无持久状态迁移 | 保留 pacing 行为测试，补充 codec 提取测试 | 无 | 本批删除 pacing 内的解析函数和 `pacing/json.rs` |
+
 ## 影响面
 
 - `prelay-protocol`：共享响应和更新请求 DTO、序列化测试。

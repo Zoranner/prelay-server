@@ -28,7 +28,7 @@ use crate::{
     domain::stats::ActivityInsert,
     error::AppError,
     inbound::v1::candidates::{StreamCompletion, StreamSettlement},
-    inbound::v1::pacing::{pace_json_response, pace_sse_stream, OutputProtocol},
+    inbound::v1::pacing::{pace_json_response, pace_sse_stream},
     service::{
         failover::{failure_policy, upstream_status_policy},
         recording::{
@@ -290,7 +290,7 @@ pub(super) async fn create_chat_response(
         let paced = pace_sse_stream(
             settlement.wrap(recorded),
             output_tokens_per_second,
-            OutputProtocol::Responses,
+            UpstreamProtocol::Responses,
         );
         let body = Body::from_stream(with_sse_keepalive(paced));
         return Ok((
@@ -425,6 +425,6 @@ pub(super) async fn create_chat_response(
     Ok(pace_json_response(
         Json(encoded_response).into_response(),
         output_tokens_per_second,
-        OutputProtocol::Responses,
+        UpstreamProtocol::Responses,
     ))
 }

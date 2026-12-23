@@ -9,6 +9,7 @@ mod shared_test_support;
 #[cfg(test)]
 pub(crate) use shared_test_support::{
     create_shared_test_endpoint_auth, create_shared_test_endpoint_auth_for,
+    create_shared_test_endpoint_auth_pair,
 };
 
 #[derive(Clone)]

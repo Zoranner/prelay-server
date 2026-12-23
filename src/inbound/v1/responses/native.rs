@@ -17,7 +17,7 @@ use crate::{
     domain::stats::ActivityInsert,
     error::AppError,
     inbound::v1::candidates::{StreamCompletion, StreamSettlement},
-    inbound::v1::pacing::{pace_json_response, pace_sse_stream, OutputProtocol},
+    inbound::v1::pacing::{pace_json_response, pace_sse_stream},
     inbound::v1::responses::image_budget,
     service::{
         recording::{record_stream_with_journal, StreamRecording, StreamRollout, StreamSession},
@@ -250,7 +250,7 @@ pub(super) async fn create_native_response(
         let paced = pace_sse_stream(
             settlement.wrap(recorded),
             context.output_tokens_per_second,
-            OutputProtocol::Responses,
+            UpstreamProtocol::Responses,
         );
         let body = Body::from_stream(with_sse_keepalive(paced));
         return Ok((
@@ -339,6 +339,6 @@ pub(super) async fn create_native_response(
     Ok(pace_json_response(
         Json(response).into_response(),
         context.output_tokens_per_second,
-        OutputProtocol::Responses,
+        UpstreamProtocol::Responses,
     ))
 }

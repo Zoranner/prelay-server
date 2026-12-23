@@ -14,21 +14,17 @@ use axum::{
 use futures::{stream, Stream};
 use tokio::time::{sleep_until, Instant, Sleep};
 
-use crate::codec::bridge::stream::{chat_sse_events, responses_sse_events, InternalStreamEvent};
-
-mod json;
-use json::output_tokens_from_json;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum OutputProtocol {
-    ChatCompletions,
-    Responses,
-}
+use crate::codec::{
+    bridge::stream::{
+        output_token_events_from_sse, output_tokens_from_json, OutputTokenEvent, OutputToolCallKey,
+    },
+    providers::spec::UpstreamProtocol,
+};
 
 pub(crate) fn pace_sse_stream<S>(
     stream: S,
     output_tokens_per_second: Option<u32>,
-    protocol: OutputProtocol,
+    protocol: UpstreamProtocol,
 ) -> Pin<Box<dyn Stream<Item = Result<Bytes, io::Error>> + Send>>
 where
     S: Stream<Item = Result<Bytes, io::Error>> + Send + 'static,
@@ -55,7 +51,7 @@ where
 pub(crate) fn pace_json_body(
     body: Body,
     output_tokens_per_second: Option<u32>,
-    protocol: OutputProtocol,
+    protocol: UpstreamProtocol,
 ) -> Body {
     let Some(rate) = output_tokens_per_second.filter(|rate| *rate > 0) else {
         return body;
@@ -72,7 +68,7 @@ pub(crate) fn pace_json_body(
 pub(crate) fn pace_json_response(
     response: Response,
     output_tokens_per_second: Option<u32>,
-    protocol: OutputProtocol,
+    protocol: UpstreamProtocol,
 ) -> Response {
     let (parts, body) = response.into_parts();
     Response::from_parts(
@@ -92,7 +88,7 @@ struct PacedSseStream<S> {
     pending: Option<PendingFrame>,
     timer: Option<Pin<Box<Sleep>>>,
     pacer: OutputPacer,
-    protocol: OutputProtocol,
+    protocol: UpstreamProtocol,
     finished: bool,
 }
 
@@ -175,7 +171,7 @@ struct OutputPacer {
     started_at: Option<Instant>,
     estimated_tokens: u64,
     authoritative_tokens: Option<u64>,
-    counted_tool_calls: HashSet<usize>,
+    counted_tool_calls: HashSet<OutputToolCallKey>,
 }
 
 impl OutputPacer {
@@ -189,38 +185,31 @@ impl OutputPacer {
         }
     }
 
-    fn prepare_frame(&mut self, frame: &[u8], protocol: OutputProtocol) -> Option<Instant> {
-        let events = parse_sse_frame(frame, protocol);
+    fn prepare_frame(&mut self, frame: &[u8], protocol: UpstreamProtocol) -> Option<Instant> {
+        let events = output_token_events_from_sse(frame, protocol);
         let mut delta_tokens = 0u64;
         let mut usage_tokens = None;
 
         for event in &events {
             match event {
-                InternalStreamEvent::TextDelta(text)
-                | InternalStreamEvent::ReasoningDelta(text) => {
-                    delta_tokens = delta_tokens.saturating_add(estimate_tokens(text));
+                OutputTokenEvent::Delta(tokens) => {
+                    delta_tokens = delta_tokens.saturating_add(*tokens);
                 }
-                InternalStreamEvent::ToolCallDelta {
-                    index,
-                    arguments: Some(arguments),
-                    ..
-                } if !arguments.is_empty() => {
-                    self.counted_tool_calls.insert(*index);
-                    delta_tokens = delta_tokens.saturating_add(estimate_tokens(arguments));
+                OutputTokenEvent::ToolCallDelta { key, tokens } if *tokens > 0 => {
+                    self.counted_tool_calls.insert(*key);
+                    delta_tokens = delta_tokens.saturating_add(*tokens);
                 }
-                InternalStreamEvent::ToolCallDone {
-                    index, arguments, ..
-                } if !self.counted_tool_calls.contains(index) && !arguments.is_empty() => {
-                    self.counted_tool_calls.insert(*index);
-                    delta_tokens = delta_tokens.saturating_add(estimate_tokens(arguments));
+                OutputTokenEvent::ToolCallDone { key, tokens }
+                    if *tokens > 0 && !self.counted_tool_calls.contains(key) =>
+                {
+                    self.counted_tool_calls.insert(*key);
+                    delta_tokens = delta_tokens.saturating_add(*tokens);
                 }
-                InternalStreamEvent::Usage(usage) => {
-                    if let Some(output_tokens) = usage.output_tokens {
-                        usage_tokens = Some(
-                            usage_tokens
-                                .map_or(output_tokens, |current: u64| current.max(output_tokens)),
-                        );
-                    }
+                OutputTokenEvent::Usage(output_tokens) => {
+                    usage_tokens = Some(
+                        usage_tokens
+                            .map_or(*output_tokens, |current: u64| current.max(*output_tokens)),
+                    );
                 }
                 _ => {}
             }
@@ -250,33 +239,6 @@ impl OutputPacer {
     }
 }
 
-fn parse_sse_frame(frame: &[u8], protocol: OutputProtocol) -> Vec<InternalStreamEvent> {
-    let text = String::from_utf8_lossy(frame);
-    let mut event_name = None;
-    let mut data_lines = Vec::new();
-
-    for line in text.lines() {
-        if let Some(event) = line.strip_prefix("event:") {
-            event_name = Some(event.strip_prefix(' ').unwrap_or(event).to_string());
-        } else if let Some(data) = line.strip_prefix("data:") {
-            data_lines.push(data.strip_prefix(' ').unwrap_or(data).to_string());
-        }
-    }
-
-    if data_lines.is_empty() {
-        return Vec::new();
-    }
-    let data = data_lines.join("\n");
-    if data.trim() == "[DONE]" {
-        return Vec::new();
-    }
-
-    match protocol {
-        OutputProtocol::ChatCompletions => chat_sse_events(&data),
-        OutputProtocol::Responses => responses_sse_events(event_name.as_deref(), &data),
-    }
-}
-
 fn take_frame(buffer: &mut Vec<u8>) -> Option<Bytes> {
     let mut index = 0;
     while index < buffer.len() {
@@ -295,22 +257,6 @@ fn take_frame(buffer: &mut Vec<u8>) -> Option<Bytes> {
         index += 1;
     }
     None
-}
-
-fn estimate_tokens(text: &str) -> u64 {
-    if text.is_empty() {
-        return 0;
-    }
-    let mut ascii = 0u64;
-    let mut non_ascii = 0u64;
-    for character in text.chars() {
-        if character.is_ascii() {
-            ascii = ascii.saturating_add(1);
-        } else {
-            non_ascii = non_ascii.saturating_add(1);
-        }
-    }
-    ((ascii.saturating_add(3) / 4).saturating_add(non_ascii)).max(1)
 }
 
 async fn wait_for_tokens(rate: u32, tokens: u64) {

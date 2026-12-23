@@ -1,6 +1,7 @@
 mod decode;
 mod encode;
 mod events;
+mod output_tokens;
 mod pipeline;
 pub(crate) mod sse;
 mod verify;
@@ -10,13 +11,15 @@ use futures::Stream;
 
 use crate::error::AppError;
 
-pub(crate) use decode::chat::chat_sse_events;
 pub(crate) use decode::responses::responses_sse_events;
 pub(crate) use encode::responses::responses_completed_sse_with_usage;
 #[cfg(test)]
 pub(crate) use events::InternalFinishReason;
 pub(crate) use events::StreamStatsSnapshot;
 pub(crate) use events::{InternalStreamEvent, StreamUsage};
+pub(crate) use output_tokens::{
+    output_token_events_from_sse, output_tokens_from_json, OutputTokenEvent, OutputToolCallKey,
+};
 pub(crate) use pipeline::{upstream_bytes_stream, with_sse_keepalive, SharedStreamStats};
 pub(crate) use verify::verify_upstream_sse_head;
 
