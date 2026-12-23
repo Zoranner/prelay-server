@@ -113,6 +113,10 @@ async fn initializes_provider_sharing_structures_in_an_empty_database() {
 
     for (table, column) in [
         ("identity_provider_configs", "visibility"),
+        (
+            "identity_provider_configs",
+            "share_output_tokens_per_second",
+        ),
         ("identity_provider_shares", "provider_id"),
         ("identity_provider_shares", "grantee_identity_id"),
         ("identity_provider_shares", "created_at"),
@@ -123,6 +127,30 @@ async fn initializes_provider_sharing_structures_in_an_empty_database() {
             "missing {table}.{column}"
         );
     }
+}
+
+#[tokio::test]
+async fn adds_shared_output_speed_to_an_existing_provider_schema() {
+    let db = test_empty_database_connection().await;
+    initialize(&db)
+        .await
+        .expect("initialize the current schema");
+    db.execute_unprepared(
+        "ALTER TABLE identity_provider_configs DROP COLUMN share_output_tokens_per_second",
+    )
+    .await
+    .expect("remove the new column");
+
+    initialize(&db).await.expect("reconcile the current schema");
+
+    assert!(
+        column_exists(
+            &db,
+            "identity_provider_configs",
+            "share_output_tokens_per_second"
+        )
+        .await
+    );
 }
 
 #[tokio::test]

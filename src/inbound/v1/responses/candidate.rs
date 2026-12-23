@@ -30,6 +30,7 @@ pub(super) struct ResponseBridgeContext {
     pub(super) model_requested: String,
     pub(super) is_streaming: bool,
     pub(super) conversation_id: String,
+    pub(super) output_tokens_per_second: Option<u32>,
     pub(super) session_key: String,
     pub(super) session_id: String,
     pub(super) session: SessionContext,
@@ -52,6 +53,7 @@ pub(super) async fn create_response_with_candidate(
         is_streaming,
         previous_response_id,
         conversation_id,
+        output_tokens_per_second,
         started_at,
         started_at_wall,
     } = candidate_request;
@@ -77,6 +79,7 @@ pub(super) async fn create_response_with_candidate(
         model_requested,
         is_streaming,
         conversation_id,
+        output_tokens_per_second,
         session_key,
         session_id,
         session,

@@ -8,7 +8,7 @@ use crate::{
     error::AppError,
     inbound::v1::{
         auth::CurrentProtocolAccess,
-        candidates::{hold_reservation, run_endpoint_model_candidates},
+        candidates::{hold_reservation, run_endpoint_model_candidates, CandidateAdmission},
         endpoint_resolver::resolve_language_model_candidates,
         error::V1Json,
     },
@@ -62,7 +62,7 @@ pub(super) async fn create_chat_completion(
     let quota = state.quota.clone();
     let storage = state.storage.clone();
     let identity_id = access.identity_id.clone();
-    let (response, provider_id, reservation) = run_endpoint_model_candidates(
+    let (response, provider_id, admission) = run_endpoint_model_candidates(
         candidates,
         &state.failover,
         AppError::BadRequest(format!("endpoint is not configured for model={model}")),
@@ -72,18 +72,26 @@ pub(super) async fn create_chat_completion(
             let identity_id = identity_id.clone();
             let provider_id = resolved.provider.id.clone();
             async move {
-                quota
+                let reservation = quota
                     .reserve(&storage, &provider_id, &identity_id, estimated_tokens)
-                    .await
+                    .await?;
+                let output_tokens_per_second = storage
+                    .shared_output_tokens_per_second(&provider_id, &identity_id)
+                    .await?;
+                Ok(CandidateAdmission {
+                    reservation,
+                    output_tokens_per_second,
+                })
             }
         },
-        |resolved| {
+        |resolved, output_tokens_per_second| {
             create_chat_completion_with_candidate(
                 &state,
                 &access,
                 payload.clone(),
                 candidate.clone(),
                 resolved.clone(),
+                output_tokens_per_second,
             )
         },
     )
@@ -108,7 +116,7 @@ pub(super) async fn create_chat_completion(
     }
     Ok(hold_reservation(
         response,
-        reservation,
+        admission.reservation,
         state.recording.is_some(),
     ))
 }

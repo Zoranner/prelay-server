@@ -4,9 +4,9 @@ mod stream;
 mod summary;
 
 pub(crate) use lifecycle::hold_reservation;
-pub(crate) use run::run_endpoint_model_candidates;
 #[cfg(test)]
 pub(super) use run::run_endpoint_model_candidates_with_policy;
+pub(crate) use run::{run_endpoint_model_candidates, CandidateAdmission};
 pub(crate) use stream::{StreamCompletion, StreamSettlement};
 
 #[cfg(test)]
@@ -16,6 +16,7 @@ mod tests {
 
     use super::{
         hold_reservation, run_endpoint_model_candidates, run_endpoint_model_candidates_with_policy,
+        CandidateAdmission,
     };
     use crate::{
         codec::providers::spec::UpstreamProtocol,
@@ -78,8 +79,8 @@ mod tests {
             vec![provider("a"), provider("b")],
             &registry,
             AppError::BadRequest("no candidate".to_string()),
-            |_| async { Ok::<_, AppError>(crate::service::quota::ReservationGuard::none()) },
-            move |candidate| {
+            |_| async { Ok::<_, AppError>(CandidateAdmission::none()) },
+            move |candidate, _| {
                 let seen = seen.clone();
                 async move {
                     let id = candidate.provider.id;
@@ -107,8 +108,8 @@ mod tests {
             vec![provider("a"), provider("b")],
             &registry,
             AppError::BadRequest("no candidate".to_string()),
-            |_| async { Ok::<_, AppError>(crate::service::quota::ReservationGuard::none()) },
-            |candidate| async move {
+            |_| async { Ok::<_, AppError>(CandidateAdmission::none()) },
+            |candidate, _| async move {
                 if candidate.provider.id == "a" {
                     Err(upstream_error(502))
                 } else {
@@ -135,8 +136,8 @@ mod tests {
             vec![provider("a")],
             &registry,
             AppError::BadRequest("no candidate".to_string()),
-            |_| async { Ok::<_, AppError>(crate::service::quota::ReservationGuard::none()) },
-            |_candidate| async move { Ok::<_, AppError>("ok") },
+            |_| async { Ok::<_, AppError>(CandidateAdmission::none()) },
+            |_candidate, _| async move { Ok::<_, AppError>("ok") },
         )
         .await;
 
@@ -153,8 +154,8 @@ mod tests {
             vec![provider("a"), provider("b")],
             &registry,
             AppError::BadRequest("no candidate".to_string()),
-            |_| async { Ok::<_, AppError>(crate::service::quota::ReservationGuard::none()) },
-            move |candidate| {
+            |_| async { Ok::<_, AppError>(CandidateAdmission::none()) },
+            move |candidate, _| {
                 let seen = seen.clone();
                 async move {
                     seen.lock().expect("tried").push(candidate.provider.id);
@@ -176,8 +177,8 @@ mod tests {
             vec![provider("a"), provider("b")],
             &registry,
             AppError::BadRequest("no candidate".to_string()),
-            |_| async { Ok::<_, AppError>(crate::service::quota::ReservationGuard::none()) },
-            |candidate| async move {
+            |_| async { Ok::<_, AppError>(CandidateAdmission::none()) },
+            |candidate, _| async move {
                 match candidate.provider.id.as_str() {
                     "a" => Err::<&str, _>(upstream_error_with_message(402, "Insufficient Balance")),
                     "b" => {
@@ -222,8 +223,8 @@ mod tests {
             vec![provider("a")],
             &registry,
             AppError::BadRequest("no candidate".to_string()),
-            |_| async { Ok::<_, AppError>(crate::service::quota::ReservationGuard::none()) },
-            |_| async { Err::<&str, _>(upstream_error(402)) },
+            |_| async { Ok::<_, AppError>(CandidateAdmission::none()) },
+            |_, _| async { Err::<&str, _>(upstream_error(402)) },
         )
         .await;
 
@@ -256,11 +257,11 @@ mod tests {
                             message: "shared quota exhausted: available=0 tokens".to_string(),
                         })
                     } else {
-                        Ok(crate::service::quota::ReservationGuard::none())
+                        Ok(CandidateAdmission::none())
                     }
                 }
             },
-            |candidate| async move {
+            |candidate, _| async move {
                 assert_eq!(candidate.provider.id, "b");
                 Err::<&str, _>(upstream_error(402))
             },
@@ -296,11 +297,11 @@ mod tests {
                             message: "shared quota exhausted".to_string(),
                         })
                     } else {
-                        Ok(crate::service::quota::ReservationGuard::none())
+                        Ok(CandidateAdmission::none())
                     }
                 }
             },
-            |candidate| async move {
+            |candidate, _| async move {
                 assert_eq!(candidate.provider.id, "b");
                 Ok("ok")
             },
@@ -326,11 +327,9 @@ mod tests {
             &registry,
             AppError::BadRequest("no candidate".to_string()),
             |_| async {
-                Err::<crate::service::quota::ReservationGuard, _>(AppError::Internal(
-                    anyhow::anyhow!("database down"),
-                ))
+                Err::<CandidateAdmission, _>(AppError::Internal(anyhow::anyhow!("database down")))
             },
-            move |candidate| {
+            move |candidate, _| {
                 let seen = seen.clone();
                 async move {
                     seen.lock().expect("tried").push(candidate.provider.id);
@@ -362,8 +361,8 @@ mod tests {
             vec![provider("a"), provider("b")],
             &registry,
             AppError::BadRequest("no candidate".to_string()),
-            &mut |_| async { Ok::<_, AppError>(crate::service::quota::ReservationGuard::none()) },
-            &mut |_| async {
+            &mut |_| async { Ok::<_, AppError>(CandidateAdmission::none()) },
+            &mut |_, _| async {
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 Ok::<_, AppError>("late")
             },
@@ -414,7 +413,7 @@ mod tests {
             &registry,
             AppError::BadRequest("no candidate".to_string()),
             |_| async {
-                Err::<crate::service::quota::ReservationGuard, _>(AppError::OpenAi {
+                Err::<CandidateAdmission, _>(AppError::OpenAi {
                     status: StatusCode::TOO_MANY_REQUESTS,
                     error_type: "insufficient_quota",
                     code: "shared_quota_exhausted",
@@ -422,7 +421,7 @@ mod tests {
                     message: "shared quota exhausted".to_string(),
                 })
             },
-            |_| async { Ok::<_, AppError>("unexpected") },
+            |_, _| async { Ok::<_, AppError>("unexpected") },
         )
         .await;
 

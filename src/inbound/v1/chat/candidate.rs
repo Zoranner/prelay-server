@@ -22,6 +22,7 @@ use crate::{
         auth::CurrentProtocolAccess,
         candidates::{StreamCompletion, StreamSettlement},
         endpoint_resolver::ResolvedEndpointProvider,
+        pacing::{pace_json_response, pace_sse_stream, OutputProtocol},
     },
     service::{
         failover::{failure_policy, upstream_status_policy},
@@ -52,6 +53,7 @@ pub(super) async fn create_chat_completion_with_candidate(
     mut payload: Value,
     candidate: ChatCandidateRequest,
     resolved: ResolvedEndpointProvider,
+    output_tokens_per_second: Option<u32>,
 ) -> Result<Response, AppError> {
     let ChatCandidateRequest {
         session_id,
@@ -200,7 +202,12 @@ pub(super) async fn create_chat_completion_with_candidate(
             },
         )
         .await?;
-        let body = Body::from_stream(with_sse_keepalive(settlement.wrap(recorded)));
+        let paced = pace_sse_stream(
+            settlement.wrap(recorded),
+            output_tokens_per_second,
+            OutputProtocol::ChatCompletions,
+        );
+        let body = Body::from_stream(with_sse_keepalive(paced));
         return Ok(([(header::CONTENT_TYPE, "text/event-stream")], body).into_response());
     }
 
@@ -269,5 +276,9 @@ pub(super) async fn create_chat_completion_with_candidate(
     )
     .await?;
 
-    Ok(Json(response).into_response())
+    Ok(pace_json_response(
+        Json(response).into_response(),
+        output_tokens_per_second,
+        OutputProtocol::ChatCompletions,
+    ))
 }

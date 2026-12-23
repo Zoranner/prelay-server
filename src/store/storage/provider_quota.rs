@@ -149,6 +149,7 @@ mod tests {
             capabilities_json: Set(None),
             models_json: Set(None),
             share_quota_json: Set(Some(RULE.to_string())),
+            share_output_tokens_per_second: Set(Some(240)),
             created_at: Set(PROVIDER_CREATED_AT.to_string()),
         }
         .insert(&storage.db)
@@ -191,6 +192,27 @@ mod tests {
             .expect("the grantee is bound by the shared quota");
         assert_eq!(rule.amount, 1);
         assert_eq!(since, SHARE_CREATED_AT);
+    }
+
+    #[tokio::test]
+    async fn owner_is_not_bound_by_the_shared_output_speed() {
+        let storage = test_storage().await;
+        let (provider_id, owner_id, grantee_id) = seed_provider_with_share(&storage).await;
+
+        assert_eq!(
+            storage
+                .shared_output_tokens_per_second(&provider_id, &owner_id)
+                .await
+                .expect("owner speed"),
+            None
+        );
+        assert_eq!(
+            storage
+                .shared_output_tokens_per_second(&provider_id, &grantee_id)
+                .await
+                .expect("grantee speed"),
+            Some(240)
+        );
     }
 
     #[tokio::test]

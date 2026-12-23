@@ -4,6 +4,13 @@ use crate::{
     inbound::v1::auth::CurrentProtocolAccess, AppState,
 };
 
+#[cfg(test)]
+mod shared_test_support;
+#[cfg(test)]
+pub(crate) use shared_test_support::{
+    create_shared_test_endpoint_auth, create_shared_test_endpoint_auth_for,
+};
+
 #[derive(Clone)]
 pub(crate) struct ResolvedEndpointProvider {
     pub provider: ProviderConfig,

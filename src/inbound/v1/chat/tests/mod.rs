@@ -19,8 +19,8 @@ pub(crate) use crate::inbound::v1::error::V1Json;
 use crate::{
     domain::registry::ProviderCapabilityOverrides,
     inbound::v1::endpoint_resolver::{
-        create_test_endpoint_auth, create_test_endpoint_auth_with_candidates, test_provider,
-        test_provider_with_capabilities,
+        create_shared_test_endpoint_auth, create_test_endpoint_auth,
+        create_test_endpoint_auth_with_candidates, test_provider, test_provider_with_capabilities,
     },
     AppState,
 };

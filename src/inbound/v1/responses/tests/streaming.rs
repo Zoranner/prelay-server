@@ -66,6 +66,80 @@ async fn native_streaming_returns_local_id_and_persists_exact_state() {
 }
 
 #[tokio::test]
+async fn shared_responses_bridge_stream_is_paced() {
+    let upstream = spawn_streaming_chat_upstream().await;
+    let state = crate::test_support::test_state().await;
+    let auth =
+        create_shared_test_endpoint_auth(&state.storage, &state.provider_catalog, &upstream, 10)
+            .await;
+
+    let started = std::time::Instant::now();
+    let response = create_response(
+        State(state.clone()),
+        auth.access,
+        V1Json(json!({
+            "model": "deepseek-chat",
+            "input": "hello",
+            "stream": true
+        })),
+    )
+    .await
+    .expect("create response")
+    .into_response();
+    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .expect("read body");
+    let body = String::from_utf8(body.to_vec()).expect("utf8 body");
+
+    assert!(
+        started.elapsed() >= Duration::from_millis(180),
+        "the shared Responses stream must be paced"
+    );
+    assert!(body.contains("event: response.output_text.delta"));
+    assert!(body.contains("\"delta\":\"hel\""));
+    assert!(body.ends_with("data: [DONE]\n\n"));
+}
+
+#[tokio::test]
+async fn shared_native_responses_completion_delays_the_body() {
+    let upstream = spawn_native_responses_upstream().await;
+    let state = crate::test_support::test_state().await;
+    let auth = create_shared_test_endpoint_auth_for(
+        &state.storage,
+        &state.provider_catalog,
+        &upstream,
+        "openai",
+        "gpt-4.1",
+        20,
+    )
+    .await;
+
+    let started = std::time::Instant::now();
+    let response = create_response(
+        State(state.clone()),
+        auth.access,
+        V1Json(json!({
+            "model": "gpt-4.1",
+            "input": "hello",
+            "stream": false
+        })),
+    )
+    .await
+    .expect("create response")
+    .into_response();
+    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .expect("read body");
+    let body = String::from_utf8(body.to_vec()).expect("utf8 body");
+
+    assert!(
+        started.elapsed() >= Duration::from_millis(150),
+        "the shared native Responses body must be delayed"
+    );
+    assert!(body.contains("native response"));
+}
+
+#[tokio::test]
 async fn returns_responses_sse_when_stream_is_true() {
     let upstream = spawn_streaming_chat_upstream().await;
     let state = crate::test_support::test_state().await;

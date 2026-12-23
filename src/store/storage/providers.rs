@@ -238,6 +238,7 @@ async fn create_inner(
         capabilities_json: Set(capabilities_json),
         models_json: Set(models_json(&models)),
         share_quota_json: NotSet,
+        share_output_tokens_per_second: NotSet,
         created_at: Set(created_at.clone()),
     }
     .insert(&transaction)

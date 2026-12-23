@@ -8,7 +8,7 @@ use crate::{
     error::AppError,
     inbound::v1::{
         auth::CurrentProtocolAccess,
-        candidates::{hold_reservation, run_endpoint_model_candidates},
+        candidates::{hold_reservation, run_endpoint_model_candidates, CandidateAdmission},
         endpoint_resolver::resolve_endpoint_model_candidates,
         error::V1Json,
     },
@@ -65,7 +65,7 @@ pub(super) async fn create_image_generation(
     let quota = state.quota.clone();
     let storage = state.storage.clone();
     let identity_id = access.identity_id.clone();
-    let (response, provider_id, reservation) = run_endpoint_model_candidates(
+    let (response, provider_id, admission) = run_endpoint_model_candidates(
         candidates,
         &state.failover,
         AppError::BadRequest(format!("endpoint is not configured for model={model}")),
@@ -75,12 +75,16 @@ pub(super) async fn create_image_generation(
             let identity_id = identity_id.clone();
             let provider_id = resolved.provider.id.clone();
             async move {
-                quota
+                let reservation = quota
                     .reserve(&storage, &provider_id, &identity_id, estimated_tokens)
-                    .await
+                    .await?;
+                Ok(CandidateAdmission {
+                    reservation,
+                    output_tokens_per_second: None,
+                })
             }
         },
-        |resolved| {
+        |resolved, _output_tokens_per_second| {
             create_image_generation_with_candidate(
                 &state,
                 &access,
@@ -111,7 +115,7 @@ pub(super) async fn create_image_generation(
     }
     Ok(hold_reservation(
         response,
-        reservation,
+        admission.reservation,
         state.recording.is_some(),
     ))
 }

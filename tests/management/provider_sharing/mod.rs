@@ -6,6 +6,7 @@ use crate::{auth::valid_credential, http::request_json};
 
 mod lifecycle;
 mod quota;
+mod speed;
 
 async fn register_named(
     app: &axum::Router,

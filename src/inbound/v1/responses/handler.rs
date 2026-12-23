@@ -11,7 +11,7 @@ use crate::{
     error::AppError,
     inbound::v1::{
         auth::CurrentProtocolAccess,
-        candidates::{hold_reservation, run_endpoint_model_candidates},
+        candidates::{hold_reservation, run_endpoint_model_candidates, CandidateAdmission},
         endpoint_resolver::resolve_language_model_candidates,
         error::V1Json,
     },
@@ -31,6 +31,7 @@ pub(super) struct ResponseCandidateRequest {
     pub(super) is_streaming: bool,
     pub(super) previous_response_id: Option<String>,
     pub(super) conversation_id: String,
+    pub(super) output_tokens_per_second: Option<u32>,
     pub(super) started_at: std::time::Instant,
     pub(super) started_at_wall: chrono::DateTime<chrono::Utc>,
 }
@@ -84,7 +85,7 @@ pub(super) async fn create_response(
     let quota = state.quota.clone();
     let storage = state.storage.clone();
     let identity_id = access.identity_id.clone();
-    let (response, provider_id, reservation) = run_endpoint_model_candidates(
+    let (response, provider_id, admission) = run_endpoint_model_candidates(
         candidates,
         &state.failover,
         AppError::BadRequest(format!(
@@ -96,12 +97,19 @@ pub(super) async fn create_response(
             let identity_id = identity_id.clone();
             let provider_id = resolved.provider.id.clone();
             async move {
-                quota
+                let reservation = quota
                     .reserve(&storage, &provider_id, &identity_id, estimated_tokens)
-                    .await
+                    .await?;
+                let output_tokens_per_second = storage
+                    .shared_output_tokens_per_second(&provider_id, &identity_id)
+                    .await?;
+                Ok(CandidateAdmission {
+                    reservation,
+                    output_tokens_per_second,
+                })
             }
         },
-        |resolved| {
+        |resolved, output_tokens_per_second| {
             create_response_with_candidate(
                 &state,
                 &access,
@@ -114,6 +122,7 @@ pub(super) async fn create_response(
                     is_streaming,
                     previous_response_id: previous_response_id.clone(),
                     conversation_id: conversation_id.clone(),
+                    output_tokens_per_second,
                     started_at,
                     started_at_wall,
                 },
@@ -143,7 +152,7 @@ pub(super) async fn create_response(
     }
     Ok(hold_reservation(
         response,
-        reservation,
+        admission.reservation,
         state.recording.is_some(),
     ))
 }

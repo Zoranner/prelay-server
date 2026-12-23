@@ -96,3 +96,112 @@ async fn streams_chat_completion_without_waiting_for_upstream_done() {
 
     server.abort();
 }
+
+#[tokio::test]
+async fn shared_chat_stream_is_paced_before_keepalive() {
+    let (upstream, release_tail) = spawn_streaming_chat_upstream().await;
+    let state = test_state().await;
+    let auth =
+        create_shared_test_endpoint_auth(&state.storage, &state.provider_catalog, &upstream, 10)
+            .await;
+    let app = Router::new().nest(
+        "/v1",
+        super::router()
+            .with_state(state.clone())
+            .layer(middleware::from_fn_with_state(
+                state.clone(),
+                crate::inbound::v1::auth::require_protocol_auth,
+            )),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind test server");
+    let addr = listener.local_addr().expect("read test server address");
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("serve test app");
+    });
+
+    let started = std::time::Instant::now();
+    let response = reqwest::Client::new()
+        .post(format!("http://{addr}/v1/chat/completions"))
+        .bearer_auth(&auth.token)
+        .json(&json!({
+            "model": "deepseek-chat",
+            "stream": true,
+            "messages": [{ "role": "user", "content": "hello" }]
+        }))
+        .send()
+        .await
+        .expect("send request");
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+
+    let mut stream = response.bytes_stream();
+    let first = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .expect("first paced chunk")
+        .expect("first response chunk")
+        .expect("first response chunk ok");
+    assert!(
+        started.elapsed() >= Duration::from_millis(80),
+        "the first shared chunk must be paced"
+    );
+    assert!(String::from_utf8_lossy(&first).contains("hel"));
+
+    release_tail.notify_one();
+    while let Some(chunk) = stream.next().await {
+        chunk.expect("remaining stream chunk ok");
+    }
+    assert!(
+        started.elapsed() >= Duration::from_millis(350),
+        "the final usage must pace the stream to the configured speed"
+    );
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn shared_chat_completion_delays_the_whole_body() {
+    let upstream = spawn_chat_upstream().await;
+    let state = test_state().await;
+    let auth =
+        create_shared_test_endpoint_auth(&state.storage, &state.provider_catalog, &upstream, 20)
+            .await;
+    let app = Router::new().nest(
+        "/v1",
+        super::router()
+            .with_state(state.clone())
+            .layer(middleware::from_fn_with_state(
+                state.clone(),
+                crate::inbound::v1::auth::require_protocol_auth,
+            )),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind test server");
+    let addr = listener.local_addr().expect("read test server address");
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("serve test app");
+    });
+
+    let started = std::time::Instant::now();
+    let response = reqwest::Client::new()
+        .post(format!("http://{addr}/v1/chat/completions"))
+        .bearer_auth(&auth.token)
+        .json(&json!({
+            "model": "deepseek-chat",
+            "stream": false,
+            "messages": [{ "role": "user", "content": "hello" }]
+        }))
+        .send()
+        .await
+        .expect("send request");
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let body = response.bytes().await.expect("read response body");
+    assert!(
+        started.elapsed() >= Duration::from_millis(150),
+        "the non-streaming body must be delayed"
+    );
+    assert!(String::from_utf8_lossy(&body).contains("chat upstream hello"));
+
+    server.abort();
+}

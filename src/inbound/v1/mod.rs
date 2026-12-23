@@ -9,6 +9,7 @@ mod endpoint_resolver;
 pub mod error;
 mod images;
 mod models;
+mod pacing;
 mod responses;
 
 pub fn router(state: AppState) -> Router {

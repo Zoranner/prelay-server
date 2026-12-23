@@ -85,6 +85,7 @@ async fn insert_provider(
         capabilities_json: Set(capabilities_json),
         models_json: Set(models_json),
         share_quota_json: Set(None),
+        share_output_tokens_per_second: Set(None),
         created_at: Set("2026-09-14T00:00:00Z".to_string()),
     }
     .insert(db)

@@ -52,7 +52,7 @@ impl NativeResponsesSseStatsDecoder {
         if let Some(output_items) = decode_responses_output_items(&data) {
             stats.response_output_items = output_items;
         }
-        for event in decode_responses_sse_event(event_name.as_deref(), &data) {
+        for event in responses_sse_events(event_name.as_deref(), &data) {
             stats.record_event(&event);
         }
     }
@@ -110,7 +110,10 @@ fn decode_responses_output_items(data: &str) -> Option<Vec<Value>> {
         .cloned()
 }
 
-fn decode_responses_sse_event(event_name: Option<&str>, data: &str) -> Vec<InternalStreamEvent> {
+pub(crate) fn responses_sse_events(
+    event_name: Option<&str>,
+    data: &str,
+) -> Vec<InternalStreamEvent> {
     match event_name {
         Some("response.output_text.delta") => decode_responses_text_delta(data)
             .map(InternalStreamEvent::TextDelta)

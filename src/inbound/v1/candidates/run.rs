@@ -18,18 +18,33 @@ use super::{
     summary::{aggregate_candidate_failures, CandidateFailure},
 };
 
+pub(crate) struct CandidateAdmission {
+    pub(crate) reservation: ReservationGuard,
+    pub(crate) output_tokens_per_second: Option<u32>,
+}
+
+impl CandidateAdmission {
+    #[cfg(test)]
+    pub(crate) fn none() -> Self {
+        Self {
+            reservation: ReservationGuard::none(),
+            output_tokens_per_second: None,
+        }
+    }
+}
+
 pub(crate) async fn run_endpoint_model_candidates<T, F, Fut, R, RFut>(
     candidates: Vec<ResolvedEndpointProvider>,
     failover: &FailoverRegistry,
     no_candidate_error: AppError,
     mut reserve: R,
     mut attempt: F,
-) -> Result<(T, String, ReservationGuard), AppError>
+) -> Result<(T, String, CandidateAdmission), AppError>
 where
-    F: FnMut(ResolvedEndpointProvider) -> Fut,
+    F: FnMut(ResolvedEndpointProvider, Option<u32>) -> Fut,
     Fut: Future<Output = Result<T, AppError>>,
     R: FnMut(&ResolvedEndpointProvider) -> RFut,
-    RFut: Future<Output = Result<ReservationGuard, AppError>>,
+    RFut: Future<Output = Result<CandidateAdmission, AppError>>,
 {
     run_endpoint_model_candidates_with_policy(
         candidates,
@@ -49,12 +64,12 @@ pub(crate) async fn run_endpoint_model_candidates_with_policy<T, F, Fut, R, RFut
     reserve: &mut R,
     attempt: &mut F,
     upstream_policy: &UpstreamPolicy,
-) -> Result<(T, String, ReservationGuard), AppError>
+) -> Result<(T, String, CandidateAdmission), AppError>
 where
-    F: FnMut(ResolvedEndpointProvider) -> Fut,
+    F: FnMut(ResolvedEndpointProvider, Option<u32>) -> Fut,
     Fut: Future<Output = Result<T, AppError>>,
     R: FnMut(&ResolvedEndpointProvider) -> RFut,
-    RFut: Future<Output = Result<ReservationGuard, AppError>>,
+    RFut: Future<Output = Result<CandidateAdmission, AppError>>,
 {
     let ordered = order_candidates(candidates, failover);
     let total_candidates = ordered.len();
@@ -74,8 +89,8 @@ where
         }
         let provider_id = resolved.provider.id.clone();
         let provider_name = resolved.provider.name.clone();
-        let guard = match timeout_at(deadline, reserve(&resolved)).await {
-            Ok(Ok(guard)) => guard,
+        let admission = match timeout_at(deadline, reserve(&resolved)).await {
+            Ok(Ok(admission)) => admission,
             Ok(Err(error)) => {
                 let failure = reservation_policy(&error);
                 if !failure.failover {
@@ -91,17 +106,22 @@ where
             }
             Err(_) => return Err(request_deadline_error(upstream_policy.request_timeout)),
         };
-        let result = match timeout_at(deadline, attempt(resolved.clone())).await {
+        let result = match timeout_at(
+            deadline,
+            attempt(resolved.clone(), admission.output_tokens_per_second),
+        )
+        .await
+        {
             Ok(result) => result,
             Err(_) => return Err(request_deadline_error(upstream_policy.request_timeout)),
         };
         match result {
             Ok(response) => {
                 failover.clear(&provider_id);
-                return Ok((response, provider_id, guard));
+                return Ok((response, provider_id, admission));
             }
             Err(error) => {
-                drop(guard);
+                drop(admission);
                 let failure = failure_policy(&error);
                 if !failure.failover {
                     return Err(error);
@@ -150,5 +170,53 @@ fn request_deadline_error(timeout: Duration) -> AppError {
             "upstream candidate dispatch exceeded the request budget of {}s",
             timeout.as_secs()
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codec::providers::spec::UpstreamProtocol;
+    use crate::domain::registry::ProviderConfig;
+
+    fn provider(id: &str) -> ResolvedEndpointProvider {
+        ResolvedEndpointProvider {
+            provider: ProviderConfig {
+                id: id.to_string(),
+                name: format!("provider {id}"),
+                provider_type: "test".to_string(),
+                base_url: "http://127.0.0.1:1".to_string(),
+                api_key: String::new(),
+                capabilities_json: None,
+                models: Vec::new(),
+                created_at: String::new(),
+            },
+            model_upstream: "test-model".to_string(),
+            upstream_protocol: UpstreamProtocol::ChatCompletions,
+        }
+    }
+
+    #[tokio::test]
+    async fn candidate_admission_carries_output_speed() {
+        let registry = FailoverRegistry::default();
+        let result = run_endpoint_model_candidates(
+            vec![provider("a")],
+            &registry,
+            AppError::BadRequest("no candidate".to_string()),
+            |_| async {
+                Ok::<_, AppError>(CandidateAdmission {
+                    reservation: ReservationGuard::none(),
+                    output_tokens_per_second: Some(240),
+                })
+            },
+            |_candidate, output_tokens_per_second| async move {
+                assert_eq!(output_tokens_per_second, Some(240));
+                Ok("ok")
+            },
+        )
+        .await
+        .expect("candidate answers");
+
+        assert_eq!(result.2.output_tokens_per_second, Some(240));
     }
 }

@@ -14,6 +14,7 @@ pub struct Model {
     pub capabilities_json: Option<String>,
     pub models_json: Option<String>,
     pub share_quota_json: Option<String>,
+    pub share_output_tokens_per_second: Option<i64>,
     pub created_at: String,
 }
 

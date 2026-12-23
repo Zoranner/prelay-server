@@ -38,6 +38,7 @@ pub(in crate::store::schema) fn configs() -> TableCreateStatement {
         .col(ColumnDef::new(ProviderConfigs::CapabilitiesJson).string())
         .col(ColumnDef::new(ProviderConfigs::ModelsJson).string())
         .col(ColumnDef::new(ProviderConfigs::ShareQuotaJson).string())
+        .col(ColumnDef::new(ProviderConfigs::ShareOutputTokensPerSecond).big_integer())
         .col(
             ColumnDef::new(ProviderConfigs::CreatedAt)
                 .string()
@@ -65,5 +66,6 @@ pub(in crate::store::schema) enum ProviderConfigs {
     CapabilitiesJson,
     ModelsJson,
     ShareQuotaJson,
+    ShareOutputTokensPerSecond,
     CreatedAt,
 }

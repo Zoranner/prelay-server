@@ -28,6 +28,7 @@ use crate::{
     domain::stats::ActivityInsert,
     error::AppError,
     inbound::v1::candidates::{StreamCompletion, StreamSettlement},
+    inbound::v1::pacing::{pace_json_response, pace_sse_stream, OutputProtocol},
     service::{
         failover::{failure_policy, upstream_status_policy},
         recording::{
@@ -75,6 +76,7 @@ pub(super) async fn create_chat_response(
         model_requested,
         is_streaming,
         conversation_id,
+        output_tokens_per_second,
         session_key,
         session_id,
         session,
@@ -89,6 +91,7 @@ pub(super) async fn create_chat_response(
         model_requested: model_requested.clone(),
         is_streaming,
         conversation_id: conversation_id.clone(),
+        output_tokens_per_second,
         session_key: session_key.clone(),
         session_id: session_id.clone(),
         session: session.clone(),
@@ -284,7 +287,12 @@ pub(super) async fn create_chat_response(
             },
         )
         .await?;
-        let body = Body::from_stream(with_sse_keepalive(settlement.wrap(recorded)));
+        let paced = pace_sse_stream(
+            settlement.wrap(recorded),
+            output_tokens_per_second,
+            OutputProtocol::Responses,
+        );
+        let body = Body::from_stream(with_sse_keepalive(paced));
         return Ok((
             [(header::CONTENT_TYPE, "text/event-stream; charset=utf-8")],
             body,
@@ -414,5 +422,9 @@ pub(super) async fn create_chat_response(
     )
     .await?;
 
-    Ok(Json(encoded_response).into_response())
+    Ok(pace_json_response(
+        Json(encoded_response).into_response(),
+        output_tokens_per_second,
+        OutputProtocol::Responses,
+    ))
 }
