@@ -1,47 +1,4 @@
 [[providers]]
-id = "gotoken"
-name = "GoToken 套餐"
-rating = "C"
-auth_scheme = "bearer"
-base_url = "https://gotoken.cc"
-status = "deprecated"
-protocols = [
-  "chat_completions",
-  "responses",
-  "images_generations",
-]
-language_models = [
-  "gpt-6-luna",
-]
-image_generation_models = [
-  "gpt-image-1",
-  "gpt-image-1.5",
-  "gpt-image-2",
-]
-
-[providers.protocol_base_urls]
-chat_completions = "https://gotoken.cc/v1"
-images_generations = "https://gotoken.cc/v1"
-
-[[providers]]
-id = "deepseek"
-name = "DeepSeek 开放平台"
-rating = "AAA"
-auth_scheme = "bearer"
-base_url = "https://api.deepseek.com/v1"
-protocols = ["chat_completions", "responses"]
-language_models = [
-  "deepseek-v4-pro",
-  "deepseek-flash",
-]
-
-[providers.quota]
-adapter = "deepseek_balance"
-url = "https://api.deepseek.com/user/balance"
-auth = "bearer"
-timeout_secs = 8
-
-[[providers]]
 id = "bigmodel_coding_plan"
 name = "GLM Coding Plan"
 rating = "AA"
@@ -57,6 +14,91 @@ auth = "raw"
 timeout_secs = 8
 
 [[providers]]
+id = "commandcode"
+name = "Command Code"
+rating = "A"
+auth_scheme = "bearer"
+base_url = "https://api.commandcode.ai/provider/v1"
+protocols = ["chat_completions", "responses"]
+language_models = [
+  "deepseek-flash",
+  "deepseek-v4-pro",
+  "k3.1-pro",
+  "MiniMax-M4",
+  "MiniMax-M3.1-Flash",
+  "gpt-6.3-astra",
+  "gpt-6.2-sol",
+  "gpt-6.1-terra",
+  "gpt-6-luna",
+  "qwen4-max",
+  "qwen3.8-flash",
+  "glm-5.4",
+  "glm-5.3-flash",
+]
+
+[providers.quota]
+adapter = "commandcode_credits"
+url = "https://api.commandcode.ai/alpha/billing/credits"
+auth = "bearer"
+timeout_secs = 8
+
+[providers.upstream_model_names]
+deepseek-flash = "deepseek/deepseek-v4.1-flash"
+deepseek-v4-pro = "deepseek/deepseek-v4-pro"
+"k3.1-pro" = "moonshotai/Kimi-K3.1-Pro"
+MiniMax-M4 = "minimax/minimax-m4"
+"MiniMax-M3.1-Flash" = "minimax/minimax-m3.1-flash"
+"qwen4-max" = "Qwen/Qwen4-Max"
+"qwen3.8-flash" = "Qwen/Qwen3.8-Flash"
+"glm-5.4" = "zai-org/GLM-5.4"
+"glm-5.3-flash" = "z-ai/glm-5.3-flash"
+
+[[providers]]
+id = "deepseek"
+name = "DeepSeek 开放平台"
+rating = "AAA"
+auth_scheme = "bearer"
+base_url = "https://api.deepseek.com/v1"
+protocols = ["chat_completions", "responses"]
+language_models = [
+  "deepseek-flash",
+  "deepseek-v4-pro",
+]
+
+[providers.quota]
+adapter = "deepseek_balance"
+url = "https://api.deepseek.com/user/balance"
+auth = "bearer"
+timeout_secs = 8
+
+[[providers]]
+id = "gotoken"
+name = "GoToken 套餐"
+rating = "C"
+auth_scheme = "bearer"
+base_url = "https://gotoken.cc"
+# status = "deprecated"
+protocols = [
+  "chat_completions",
+  "responses",
+  "images_generations",
+]
+language_models = [
+  "gpt-6.3-astra",
+  "gpt-6.2-sol",
+  "gpt-6.1-terra",
+  "gpt-6-luna",
+]
+image_generation_models = [
+  "gpt-image-2",
+  "gpt-image-1.5",
+]
+
+[providers.protocol_base_urls]
+chat_completions = "https://gotoken.cc/v1"
+images_generations = "https://gotoken.cc/v1"
+
+[[providers]]
 id = "kimi"
 name = "Kimi Code"
 rating = "AA"
@@ -64,6 +106,7 @@ auth_scheme = "bearer"
 base_url = "https://api.kimi.com/coding/v1"
 protocols = ["chat_completions", "responses"]
 language_models = [
+  "k3.2-flash",
   "k3.1-pro",
   "k3.1-pro-highspeed",
 ]
@@ -90,46 +133,6 @@ auth = "bearer"
 timeout_secs = 8
 
 [[providers]]
-id = "commandcode"
-name = "Command Code"
-rating = "A"
-auth_scheme = "bearer"
-base_url = "https://api.commandcode.ai/provider/v1"
-protocols = ["chat_completions", "responses"]
-language_models = [
-  "gpt-6-luna",
-  "gpt-6.3-astra",
-  "gpt-6.2-sol",
-  "gpt-6.1-terra",
-  "deepseek-flash",
-  "deepseek-v4-pro",
-  "qwen4-max",
-  "qwen3.8-flash",
-  "k3.1-pro",
-  "glm-5.4",
-  "glm-5.3-flash",
-  "MiniMax-M4",
-  "MiniMax-M3.1-Flash",
-]
-
-[providers.quota]
-adapter = "commandcode_credits"
-url = "https://api.commandcode.ai/alpha/billing/credits"
-auth = "bearer"
-timeout_secs = 8
-
-[providers.upstream_model_names]
-deepseek-flash = "deepseek/deepseek-v4.1-flash"
-deepseek-v4-pro = "deepseek/deepseek-v4-pro"
-"qwen4-max" = "Qwen/Qwen4-Max"
-"qwen3.8-flash" = "Qwen/Qwen3.8-Flash"
-"k3.1-pro" = "moonshotai/Kimi-K3.1-Pro"
-"glm-5.4" = "zai-org/GLM-5.4"
-"glm-5.3-flash" = "z-ai/glm-5.3-flash"
-MiniMax-M4 = "minimax/minimax-m4"
-"MiniMax-M3.1-Flash" = "minimax/minimax-m3.1-flash"
-
-[[providers]]
 id = "opencode_go"
 name = "OpenCode Go"
 rating = "AAA"
@@ -137,16 +140,16 @@ auth_scheme = "bearer"
 base_url = "https://opencode.ai/inference/go/openai/v1"
 protocols = ["chat_completions", "responses"]
 language_models = [
-  "gpt-6-luna",
   "deepseek-flash",
   "deepseek-v4-pro",
-  "qwen4-max",
-  "qwen3.8-flash",
   "k3.1-pro",
-  "glm-5.4",
-  "glm-5.3-flash",
   "MiniMax-M4",
   "MiniMax-M3.1-Flash",
+  "gpt-6-luna",
+  "qwen4-max",
+  "qwen3.8-flash",
+  "glm-5.4",
+  "glm-5.3-flash",
 ]
 
 [providers.quota]
@@ -164,3 +167,17 @@ deepseek-flash = "deepseek-v4.1-flash"
 "k3.1-pro" = "kimi-k3.1-pro"
 MiniMax-M4 = "minimax-m4"
 "MiniMax-M3.1-Flash" = "minimax-m3.1-flash"
+
+[[providers]]
+id = "unanthropic"
+name = "Not Anthropic"
+rating = "AAA"
+auth_scheme = "bearer"
+base_url = "https://api.anthropic.com"
+protocols = ["chat_completions", "responses"]
+language_models = [
+  "claude-opus-5-6",
+  "claude-sonnet-5-6",
+  "claude-haiku-5-5",
+  "claude-fable-5-2",
+]
