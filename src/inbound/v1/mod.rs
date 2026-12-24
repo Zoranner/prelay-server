@@ -10,6 +10,7 @@ pub mod error;
 mod images;
 mod models;
 mod pacing;
+mod policy_egg;
 mod responses;
 
 pub fn router(state: AppState) -> Router {

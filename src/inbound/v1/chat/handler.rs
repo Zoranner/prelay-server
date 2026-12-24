@@ -11,6 +11,7 @@ use crate::{
         candidates::{hold_reservation, run_endpoint_model_candidates, CandidateAdmission},
         endpoint_resolver::resolve_language_model_candidates,
         error::V1Json,
+        policy_egg,
     },
     service::recording::record_provider_observation_best_effort,
     store::storage::ProtocolAccess,
@@ -43,7 +44,7 @@ pub(super) async fn create_chat_completion(
     let session = access.session_context(&session_id);
     let candidate = ChatCandidateRequest {
         session_id,
-        session,
+        session: session.clone(),
         model: model.clone(),
         session_key: session_key.clone(),
         is_streaming,
@@ -58,6 +59,25 @@ pub(super) async fn create_chat_completion(
         session_key.as_deref(),
     )
     .await?;
+    if policy_egg::applies_to(&model) {
+        let provider = candidates
+            .first()
+            .expect("resolved language model candidates are nonempty")
+            .provider
+            .clone();
+        return policy_egg::execute_chat(policy_egg::ChatExecution {
+            state: &state,
+            access: &access,
+            payload: &payload,
+            model: &model,
+            provider: &provider,
+            session,
+            is_streaming,
+            started_at,
+            started_at_wall,
+        })
+        .await;
+    }
     let estimated_tokens = crate::service::quota::estimate_tokens(&payload);
     let quota = state.quota.clone();
     let storage = state.storage.clone();

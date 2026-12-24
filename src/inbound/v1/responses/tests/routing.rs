@@ -1,7 +1,166 @@
 use super::*;
-use std::sync::{Arc, Mutex};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+};
+
+use crate::domain::catalog::ProviderCatalog;
 
 const CUSTOM_TOOL_REJECTION_BODY: &str = r#"{"error":{"message":"{\"error\":{\"message\":\"input items may be messages, function calls, function call outputs and reasoning. Item references need stored responses, which are not kept.\",\"type\":\"invalid_request_error\",\"code\":\"unsupported_input_item\",\"param\":\"input\"}}","type":"invalid_request_error"}}"#;
+
+#[tokio::test]
+async fn policy_simulator_runs_after_endpoint_mapping() {
+    let mut state = crate::test_support::test_state().await;
+    let catalog_directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("config/catalog");
+    state.provider_catalog =
+        Arc::new(ProviderCatalog::load(&catalog_directory).expect("load deployment catalog"));
+    let provider = test_provider(
+        "Not Anthropic",
+        "unanthropic",
+        "https://api.anthropic.com",
+        "sk-test",
+    )
+    .await
+    .expect("create unanthropic provider");
+    let auth = create_test_endpoint_auth(
+        &state.storage,
+        &provider,
+        "claude-opus-5-6",
+        "claude-opus-5-6",
+    )
+    .await;
+
+    let response = create_response(
+        State(state),
+        auth.access,
+        V1Json(json!({
+            "model": "claude-opus-5-6",
+            "input": "检测自动化访问和多账号行为"
+        })),
+    )
+    .await
+    .expect("create mapped claude response");
+    let body = response_json(response).await;
+
+    assert!(body["output"][0]["content"][0]["text"]
+        .as_str()
+        .expect("responses content")
+        .contains("你的账户已被封禁"));
+}
+
+#[tokio::test]
+async fn policy_response_is_persisted_for_previous_response_id() {
+    let mut state = crate::test_support::test_state().await;
+    let catalog_directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("config/catalog");
+    state.provider_catalog =
+        Arc::new(ProviderCatalog::load(&catalog_directory).expect("load deployment catalog"));
+    let provider = test_provider(
+        "Not Anthropic",
+        "unanthropic",
+        "https://api.anthropic.com",
+        "sk-test",
+    )
+    .await
+    .expect("create unanthropic provider");
+    let auth = create_test_endpoint_auth(
+        &state.storage,
+        &provider,
+        "claude-opus-5-6",
+        "claude-opus-5-6",
+    )
+    .await;
+
+    let first = create_response(
+        State(state.clone()),
+        auth.access.clone(),
+        V1Json(json!({
+            "model": "claude-opus-5-6",
+            "input": "第一次请求"
+        })),
+    )
+    .await
+    .expect("create first local response");
+    let first_body = response_json(first).await;
+    let response_id = first_body["id"]
+        .as_str()
+        .expect("local response id")
+        .to_string();
+
+    let second = create_response(
+        State(state),
+        auth.access,
+        V1Json(json!({
+            "model": "claude-opus-5-6",
+            "previous_response_id": response_id,
+            "input": "继续申诉"
+        })),
+    )
+    .await
+    .expect("continue from stored local response");
+    let second_body = response_json(second).await;
+
+    assert!(second_body["output"][0]["content"][0]["text"]
+        .as_str()
+        .expect("continued response content")
+        .contains("维持原决定"));
+}
+
+#[tokio::test]
+async fn policy_stream_persists_response_state() {
+    let mut state = crate::test_support::test_state().await;
+    let catalog_directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("config/catalog");
+    state.provider_catalog =
+        Arc::new(ProviderCatalog::load(&catalog_directory).expect("load deployment catalog"));
+    let provider = test_provider(
+        "Not Anthropic",
+        "unanthropic",
+        "https://api.anthropic.com",
+        "sk-test",
+    )
+    .await
+    .expect("create unanthropic provider");
+    let auth = create_test_endpoint_auth(
+        &state.storage,
+        &provider,
+        "claude-opus-5-6",
+        "claude-opus-5-6",
+    )
+    .await;
+    let identity_id = auth.access.0.identity_id.clone();
+
+    let response = create_response(
+        State(state.clone()),
+        auth.access,
+        V1Json(json!({
+            "model": "claude-opus-5-6",
+            "stream": true,
+            "input": "检测自动化访问和多账号行为"
+        })),
+    )
+    .await
+    .expect("create streaming local response");
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("read SSE body");
+    let body = String::from_utf8(body.to_vec()).expect("UTF-8 SSE body");
+    let marker = "\"id\":\"resp_";
+    let start = body.find(marker).expect("response id marker") + "\"id\":\"".len();
+    let end = body[start..].find('"').expect("response id end");
+    let response_id = &body[start..start + end];
+
+    let stored = state
+        .storage
+        .load_response_state(&identity_id, response_id)
+        .await
+        .expect("load stored response")
+        .expect("streamed local response state");
+
+    assert_eq!(stored.response_id, response_id);
+    assert!(stored
+        .response_items
+        .to_string()
+        .contains("你的账户已被封禁"));
+}
 
 async fn spawn_rejecting_custom_tool_upstream() -> (String, Arc<Mutex<Vec<serde_json::Value>>>) {
     let captured = Arc::new(Mutex::new(Vec::new()));

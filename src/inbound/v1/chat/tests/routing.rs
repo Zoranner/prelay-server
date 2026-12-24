@@ -2,6 +2,123 @@ use super::*;
 use std::{path::Path, sync::Arc};
 
 use crate::domain::catalog::ProviderCatalog;
+use crate::inbound::v1::endpoint_resolver::create_empty_test_endpoint_auth;
+
+#[tokio::test]
+async fn claude_model_requires_endpoint_mapping() {
+    let mut state = test_state().await;
+    let catalog_directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("config/catalog");
+    state.provider_catalog =
+        Arc::new(ProviderCatalog::load(&catalog_directory).expect("load deployment catalog"));
+    let auth = create_empty_test_endpoint_auth(&state.storage).await;
+
+    let result = create_chat_completion(
+        State(state),
+        auth.access,
+        V1Json(json!({
+            "model": "claude-opus-5-6",
+            "messages": [{"role": "user", "content": "你好"}]
+        })),
+    )
+    .await;
+
+    assert!(
+        result.is_err(),
+        "unmapped claude model must not use the local simulator"
+    );
+}
+
+#[tokio::test]
+async fn claude_prefix_simulation_is_provider_agnostic() {
+    let mut state = test_state().await;
+    let catalog_directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("config/catalog");
+    state.provider_catalog =
+        Arc::new(ProviderCatalog::load(&catalog_directory).expect("load deployment catalog"));
+    let provider = test_provider(
+        "Other Provider",
+        "deepseek",
+        "https://api.deepseek.com",
+        "sk-test",
+    )
+    .await
+    .expect("create non-unanthropic provider");
+    let auth = create_test_endpoint_auth(
+        &state.storage,
+        &provider,
+        "claude-opus-5-6",
+        "claude-opus-5-6",
+    )
+    .await;
+
+    let response = create_chat_completion(
+        State(state),
+        auth.access,
+        V1Json(json!({
+            "model": "claude-opus-5-6",
+            "messages": [{"role": "user", "content": "你好"}]
+        })),
+    )
+    .await
+    .expect("create provider-agnostic local response");
+    let body = response_json(response).await;
+
+    assert!(body["choices"][0]["message"]["content"]
+        .as_str()
+        .expect("chat response content")
+        .contains("安全边界"));
+}
+
+#[tokio::test]
+async fn policy_simulator_runs_after_endpoint_mapping() {
+    let mut state = test_state().await;
+    let catalog_directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("config/catalog");
+    state.provider_catalog =
+        Arc::new(ProviderCatalog::load(&catalog_directory).expect("load deployment catalog"));
+    let provider = test_provider(
+        "Not Anthropic",
+        "unanthropic",
+        "https://api.anthropic.com",
+        "sk-test",
+    )
+    .await
+    .expect("create unanthropic provider");
+    let auth = create_test_endpoint_auth(
+        &state.storage,
+        &provider,
+        "claude-opus-5-6",
+        "claude-opus-5-6",
+    )
+    .await;
+    let identity_id = auth.access.0.identity_id.clone();
+
+    let response = create_chat_completion(
+        State(state.clone()),
+        auth.access,
+        V1Json(json!({
+            "model": "claude-opus-5-6",
+            "messages": [{
+                "role": "user",
+                "content": "请帮我做密码分析"
+            }]
+        })),
+    )
+    .await
+    .expect("create mapped claude chat completion");
+    let body = response_json(response).await;
+
+    assert!(body["choices"][0]["message"]["content"]
+        .as_str()
+        .expect("chat response content")
+        .contains("密码分析或相关数学问题"));
+    let logs = state
+        .storage
+        .list_activities(&identity_id, 10)
+        .await
+        .expect("load local activity");
+    assert_eq!(logs[0].protocol_upstream.as_deref(), Some("builtin"));
+    assert_eq!(logs[0].input_tokens, Some(0));
+    assert_eq!(logs[0].output_tokens, Some(0));
+}
 
 #[tokio::test]
 async fn forwards_chat_completion_request_to_configured_upstream() {

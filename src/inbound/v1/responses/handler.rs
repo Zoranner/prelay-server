@@ -14,13 +14,17 @@ use crate::{
         candidates::{hold_reservation, run_endpoint_model_candidates, CandidateAdmission},
         endpoint_resolver::resolve_language_model_candidates,
         error::V1Json,
+        policy_egg,
     },
     service::recording::record_provider_observation_best_effort,
     store::storage::{ProtocolAccess, ResponseState},
     AppState,
 };
 
-use super::candidate::create_response_with_candidate;
+use super::{
+    candidate::create_response_with_candidate,
+    state::{continuation_items, current_input_items},
+};
 
 pub(super) struct ResponseCandidateRequest {
     pub(super) payload: Arc<Value>,
@@ -81,6 +85,36 @@ pub(super) async fn create_response(
         Some(session_key.as_str()),
     )
     .await?;
+    if policy_egg::applies_to(&model_requested) {
+        let current_items = current_input_items(payload.as_ref())?;
+        let input_items = match parent_state.as_deref() {
+            Some(parent) => continuation_items(parent, &current_items),
+            None => current_items,
+        };
+        let provider = candidates
+            .first()
+            .expect("resolved language model candidates are nonempty")
+            .provider
+            .clone();
+        let session = access.session_context(&conversation_id);
+        return policy_egg::execute_responses(policy_egg::ResponsesExecution {
+            state: &state,
+            access: &access,
+            payload: payload.as_ref(),
+            model: &model_requested,
+            provider: &provider,
+            response_id: &response_id,
+            previous_response_id: previous_response_id.as_deref(),
+            conversation_id: &conversation_id,
+            input_items: &input_items,
+            is_streaming,
+            store: request.store,
+            session,
+            started_at,
+            started_at_wall,
+        })
+        .await;
+    }
     let estimated_tokens = crate::service::quota::estimate_tokens(payload.as_ref());
     let quota = state.quota.clone();
     let storage = state.storage.clone();

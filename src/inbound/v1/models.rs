@@ -52,7 +52,6 @@ async fn list_models(
             data.push(model_entry_for_endpoint_model(model.model));
         }
     }
-
     Ok(Json(ModelsResponse {
         object: "list",
         data,
@@ -70,6 +69,8 @@ fn model_entry_for_endpoint_model(model: EndpointModel) -> ModelEntry {
 
 #[cfg(test)]
 mod tests {
+    use std::{path::Path, sync::Arc};
+
     use axum::{
         body::Body,
         extract::State,
@@ -79,10 +80,50 @@ mod tests {
     use tower::ServiceExt;
 
     use super::list_models;
+    use crate::domain::catalog::ProviderCatalog;
     use crate::inbound::v1::endpoint_resolver::{
-        create_test_endpoint_auth, create_test_endpoint_auth_with_candidates, test_provider,
-        test_provider_with_capabilities,
+        create_empty_test_endpoint_auth, create_test_endpoint_auth,
+        create_test_endpoint_auth_with_candidates, test_provider, test_provider_with_capabilities,
     };
+
+    #[tokio::test]
+    async fn lists_claude_model_only_after_endpoint_mapping() {
+        let mut state = crate::test_support::test_state().await;
+        let catalog_directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("config/catalog");
+        state.provider_catalog =
+            Arc::new(ProviderCatalog::load(&catalog_directory).expect("load deployment catalog"));
+        let empty = create_empty_test_endpoint_auth(&state.storage).await;
+        let unmapped = list_models(State(state.clone()), empty.access)
+            .await
+            .expect("list unmapped models");
+        assert!(unmapped
+            .0
+            .data
+            .iter()
+            .all(|model| !model.id.starts_with("claude-")));
+
+        let provider = test_provider(
+            "Not Anthropic",
+            "unanthropic",
+            "https://api.anthropic.com",
+            "sk-test",
+        )
+        .await
+        .expect("create unanthropic provider");
+        let mapped = create_test_endpoint_auth(
+            &state.storage,
+            &provider,
+            "claude-opus-5-6",
+            "claude-opus-5-6",
+        )
+        .await;
+        let listed = list_models(State(state), mapped.access)
+            .await
+            .expect("list mapped models");
+
+        assert_eq!(listed.0.data.len(), 1);
+        assert_eq!(listed.0.data[0].id, "claude-opus-5-6");
+    }
 
     #[tokio::test]
     async fn lists_identity_endpoint_models_only() {
