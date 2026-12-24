@@ -1,35 +1,160 @@
+#[cfg(test)]
 use axum::body::Bytes;
 use serde_json::{json, Value};
 
 use super::super::events::ChatToolCallState;
 use super::super::events::StreamUsage;
 
-pub fn responses_text_delta_sse(delta: &str) -> Bytes {
-    responses_sse_event(
-        "response.output_text.delta",
-        json!({
-            "type": "response.output_text.delta",
-            "delta": delta,
-            "output_index": 0,
-            "content_index": 0,
-            "item_id": "msg_0",
-            "sequence_number": 0
-        }),
-    )
+#[cfg(test)]
+pub(crate) fn responses_text_delta_sse(delta: &str) -> Bytes {
+    Bytes::from(ResponsesSseWriter::new().output_text_delta(delta))
 }
 
-pub fn responses_completed_sse() -> Bytes {
-    responses_completed_sse_with_usage(None, "resp_unknown", &[])
+#[cfg(test)]
+pub(crate) fn responses_completed_sse() -> Bytes {
+    Bytes::from(ResponsesSseWriter::new().completed_with_usage(None, "resp_unknown", &[], true))
 }
 
-pub fn responses_completed_sse_with_usage(
-    usage: Option<&StreamUsage>,
-    response_id: &str,
-    output: &[Value],
-) -> Bytes {
-    let event = json!({
-        "type": "response.completed",
-        "response": {
+pub(crate) struct ResponsesSseWriter {
+    sequence_number: u64,
+}
+
+impl ResponsesSseWriter {
+    pub(crate) fn new() -> Self {
+        Self { sequence_number: 0 }
+    }
+
+    pub(crate) fn event(&mut self, event: &str, data: Value) -> String {
+        let sequence_number = self.next_sequence_number();
+        responses_sse_frame(event, &with_sequence_number(data, sequence_number))
+    }
+
+    pub(crate) fn response(&mut self, event: &str, response: &Value) -> String {
+        let sequence_number = self.next_sequence_number();
+        responses_response_frame(event, response, sequence_number)
+    }
+
+    pub(crate) fn output_item(&mut self, event: &str, index: usize, item: &Value) -> String {
+        let sequence_number = self.next_sequence_number();
+        responses_output_item_frame(event, index, item, sequence_number)
+    }
+
+    pub(crate) fn output_text_delta(&mut self, delta: &str) -> String {
+        self.event(
+            "response.output_text.delta",
+            json!({
+                "type": "response.output_text.delta",
+                "delta": delta,
+                "output_index": 0,
+                "content_index": 0,
+                "item_id": "msg_0"
+            }),
+        )
+    }
+
+    pub(crate) fn function_call_added(
+        &mut self,
+        index: usize,
+        tool_call: &ChatToolCallState,
+    ) -> String {
+        self.output_item(
+            "response.output_item.added",
+            index,
+            &json!({
+                "type": "function_call",
+                "id": tool_call.id,
+                "call_id": tool_call.id,
+                "name": tool_call.name,
+                "arguments": ""
+            }),
+        )
+    }
+
+    pub(crate) fn function_call_arguments_delta(
+        &mut self,
+        index: usize,
+        tool_call: &ChatToolCallState,
+        delta: &str,
+    ) -> String {
+        self.function_call_arguments_delta_values(index, &tool_call.id, &tool_call.id, delta)
+    }
+
+    pub(crate) fn function_call_arguments_delta_values(
+        &mut self,
+        index: usize,
+        item_id: &str,
+        call_id: &str,
+        delta: &str,
+    ) -> String {
+        let sequence_number = self.next_sequence_number();
+        responses_function_call_arguments_delta_frame(
+            index,
+            item_id,
+            call_id,
+            delta,
+            sequence_number,
+        )
+    }
+
+    pub(crate) fn function_call_arguments_done(
+        &mut self,
+        index: usize,
+        tool_call: &ChatToolCallState,
+    ) -> String {
+        self.function_call_arguments_done_values(
+            index,
+            &tool_call.id,
+            &tool_call.id,
+            &tool_call.name,
+            &tool_call.arguments,
+        )
+    }
+
+    pub(crate) fn function_call_arguments_done_values(
+        &mut self,
+        index: usize,
+        item_id: &str,
+        call_id: &str,
+        name: &str,
+        arguments: &str,
+    ) -> String {
+        let sequence_number = self.next_sequence_number();
+        responses_function_call_arguments_done_frame(
+            index,
+            item_id,
+            call_id,
+            name,
+            arguments,
+            sequence_number,
+        )
+    }
+
+    pub(crate) fn function_call_done(
+        &mut self,
+        index: usize,
+        tool_call: &ChatToolCallState,
+    ) -> String {
+        self.output_item(
+            "response.output_item.done",
+            index,
+            &json!({
+                "type": "function_call",
+                "id": tool_call.id,
+                "call_id": tool_call.id,
+                "name": tool_call.name,
+                "arguments": tool_call.arguments
+            }),
+        )
+    }
+
+    pub(crate) fn completed_with_usage(
+        &mut self,
+        usage: Option<&StreamUsage>,
+        response_id: &str,
+        output: &[Value],
+        append_done: bool,
+    ) -> String {
+        let response = json!({
             "id": response_id,
             "object": "response",
             "status": "completed",
@@ -42,100 +167,100 @@ pub fn responses_completed_sse_with_usage(
                     "cached_tokens": usage.cache_read_tokens,
                     "cache_write_tokens": usage.cache_write_tokens,
                 }
-            })),
-            "sequence_number": 0
+            }))
+        });
+        let mut body = self.response("response.completed", &response);
+        if append_done {
+            body.push_str("data: [DONE]\n\n");
         }
+        body
+    }
+
+    fn next_sequence_number(&mut self) -> u64 {
+        let sequence_number = self.sequence_number;
+        self.sequence_number += 1;
+        sequence_number
+    }
+}
+
+fn responses_response_frame(event: &str, response: &Value, sequence_number: u64) -> String {
+    responses_sse_frame(
+        event,
+        &with_sequence_number(
+            json!({
+                "type": event,
+                "response": response
+            }),
+            sequence_number,
+        ),
+    )
+}
+
+fn responses_output_item_frame(
+    event: &str,
+    index: usize,
+    item: &Value,
+    sequence_number: u64,
+) -> String {
+    let data = json!({
+        "type": event,
+        "output_index": index,
+        "item": item
     });
-    Bytes::from(format!(
-        "event: response.completed\ndata: {event}\n\ndata: [DONE]\n\n"
-    ))
+    responses_sse_frame(event, &with_sequence_number(data, sequence_number))
 }
 
-pub(crate) fn responses_function_call_added_sse(
+fn responses_function_call_arguments_delta_frame(
     index: usize,
-    tool_call: &ChatToolCallState,
-) -> Bytes {
-    responses_sse_event(
-        "response.output_item.added",
-        json!({
-            "type": "response.output_item.added",
-            "output_index": index,
-            "item": {
-                "type": "function_call",
-                "id": tool_call.id,
-                "call_id": tool_call.id,
-                "name": tool_call.name,
-                "arguments": ""
-            },
-            "sequence_number": 0
-        }),
-    )
-}
-
-pub(crate) fn responses_function_call_arguments_delta_sse(
-    index: usize,
-    tool_call: &ChatToolCallState,
+    item_id: &str,
+    call_id: &str,
     delta: &str,
-) -> Bytes {
-    responses_sse_event(
+    sequence_number: u64,
+) -> String {
+    responses_sse_frame(
         "response.function_call_arguments.delta",
-        json!({
-            "type": "response.function_call_arguments.delta",
-            "item_id": tool_call.id,
-            "output_index": index,
-            "call_id": tool_call.id,
-            "delta": delta,
-            "sequence_number": 0
-        }),
+        &with_sequence_number(
+            json!({
+                "type": "response.function_call_arguments.delta",
+                "item_id": item_id,
+                "output_index": index,
+                "call_id": call_id,
+                "delta": delta
+            }),
+            sequence_number,
+        ),
     )
 }
 
-pub(crate) fn responses_function_call_arguments_done_sse(
+fn responses_function_call_arguments_done_frame(
     index: usize,
-    tool_call: &ChatToolCallState,
-) -> Bytes {
-    responses_sse_event(
+    item_id: &str,
+    call_id: &str,
+    name: &str,
+    arguments: &str,
+    sequence_number: u64,
+) -> String {
+    responses_sse_frame(
         "response.function_call_arguments.done",
-        json!({
-            "type": "response.function_call_arguments.done",
-            "item_id": tool_call.id,
-            "output_index": index,
-            "call_id": tool_call.id,
-            "name": tool_call.name,
-            "arguments": tool_call.arguments,
-            "sequence_number": 0
-        }),
+        &with_sequence_number(
+            json!({
+                "type": "response.function_call_arguments.done",
+                "item_id": item_id,
+                "output_index": index,
+                "call_id": call_id,
+                "name": name,
+                "arguments": arguments
+            }),
+            sequence_number,
+        ),
     )
 }
 
-pub(crate) fn responses_output_item_done_sse(index: usize, tool_call: &ChatToolCallState) -> Bytes {
-    responses_sse_event(
-        "response.output_item.done",
-        json!({
-            "type": "response.output_item.done",
-            "output_index": index,
-            "item": {
-                "type": "function_call",
-                "id": tool_call.id,
-                "call_id": tool_call.id,
-                "name": tool_call.name,
-                "arguments": tool_call.arguments
-            },
-            "sequence_number": 0
-        }),
-    )
+fn responses_sse_frame(event: &str, data: &Value) -> String {
+    format!("event: {event}\ndata: {data}\n\n")
 }
 
-pub(crate) fn responses_tool_call_done_sse(
-    index: usize,
-    tool_call: &ChatToolCallState,
-) -> Vec<Bytes> {
-    vec![
-        responses_function_call_arguments_done_sse(index, tool_call),
-        responses_output_item_done_sse(index, tool_call),
-    ]
-}
-
-fn responses_sse_event(event: &str, data: Value) -> Bytes {
-    Bytes::from(format!("event: {event}\ndata: {data}\n\n"))
+fn with_sequence_number(mut data: Value, sequence_number: u64) -> Value {
+    data["sequence_number"] = json!(sequence_number);
+    data
 }

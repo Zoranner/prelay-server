@@ -5,14 +5,38 @@ use crate::codec::internal::{
 };
 
 pub fn encode_responses_response(response: InternalResponse) -> Value {
+    let output = response
+        .output
+        .into_iter()
+        .map(encode_output_item)
+        .collect();
+    let usage = response.usage.map(encode_usage).unwrap_or(Value::Null);
+    encode_response_envelope(
+        &response.id,
+        &response.model,
+        chrono::Utc::now().timestamp(),
+        "completed",
+        output,
+        usage,
+    )
+}
+
+pub(crate) fn encode_response_envelope(
+    id: &str,
+    model: &str,
+    created_at: i64,
+    status: &str,
+    output: Vec<Value>,
+    usage: Value,
+) -> Value {
     json!({
-        "id": response.id,
+        "id": id,
         "object": "response",
-        "created_at": chrono::Utc::now().timestamp(),
-        "status": "completed",
-        "model": response.model,
-        "output": response.output.into_iter().map(encode_output_item).collect::<Vec<_>>(),
-        "usage": response.usage.map(encode_usage),
+        "created_at": created_at,
+        "status": status,
+        "model": model,
+        "output": output,
+        "usage": usage,
     })
 }
 

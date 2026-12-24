@@ -5,15 +5,10 @@ use serde_json::{json, Value};
 
 use super::chat_event::decode_chat_sse_event;
 use crate::codec::bridge::stream::{
-    encode::responses::{
-        responses_function_call_added_sse, responses_function_call_arguments_delta_sse,
-        responses_tool_call_done_sse,
-    },
     events::{ChatToolCallDelta, ChatToolCallState, InternalFinishReason},
     pipeline::{ByteStreamDecoder, SharedStreamStats},
-    responses_completed_sse_with_usage, responses_text_delta_sse,
     sse::drain_lines,
-    InternalStreamEvent, StreamUsage,
+    InternalStreamEvent, ResponsesSseWriter, StreamUsage,
 };
 
 pub(crate) struct ChatToResponsesSseDecoder {
@@ -25,6 +20,7 @@ pub(crate) struct ChatToResponsesSseDecoder {
     usage: Option<StreamUsage>,
     finish_reason: Option<InternalFinishReason>,
     stats: Option<SharedStreamStats>,
+    writer: ResponsesSseWriter,
 }
 
 impl Default for ChatToResponsesSseDecoder {
@@ -44,6 +40,7 @@ impl ChatToResponsesSseDecoder {
             usage: None,
             finish_reason: None,
             stats: None,
+            writer: ResponsesSseWriter::new(),
         }
     }
 
@@ -94,7 +91,9 @@ impl ChatToResponsesSseDecoder {
 
     fn internal_event_to_responses_sse(&mut self, event: InternalStreamEvent) -> Vec<Bytes> {
         match event {
-            InternalStreamEvent::TextDelta(delta) => vec![responses_text_delta_sse(&delta)],
+            InternalStreamEvent::TextDelta(delta) => {
+                vec![Bytes::from(self.writer.output_text_delta(&delta))]
+            }
             InternalStreamEvent::ToolCallDelta {
                 index,
                 id,
@@ -138,16 +137,18 @@ impl ChatToResponsesSseDecoder {
 
         if !state.added {
             state.added = true;
-            output.push(responses_function_call_added_sse(delta.index, state));
+            output.push(Bytes::from(
+                self.writer.function_call_added(delta.index, state),
+            ));
         }
 
         if let Some(arguments) = delta.arguments {
             state.arguments.push_str(&arguments);
-            output.push(responses_function_call_arguments_delta_sse(
+            output.push(Bytes::from(self.writer.function_call_arguments_delta(
                 delta.index,
                 state,
                 &arguments,
-            ));
+            )));
         }
 
         output
@@ -166,7 +167,12 @@ impl ChatToResponsesSseDecoder {
                     arguments: tool_call.arguments.clone(),
                 };
                 events_to_record.push(event.clone());
-                output.extend(responses_tool_call_done_sse(*index, tool_call));
+                output.push(Bytes::from(
+                    self.writer.function_call_arguments_done(*index, tool_call),
+                ));
+                output.push(Bytes::from(
+                    self.writer.function_call_done(*index, tool_call),
+                ));
             }
         }
         for event in events_to_record {
@@ -180,11 +186,12 @@ impl ChatToResponsesSseDecoder {
         self.record_internal_event(&finished_event);
         self.record_response_id();
         let response_output = self.response_output_items();
-        output.push(responses_completed_sse_with_usage(
+        output.push(Bytes::from(self.writer.completed_with_usage(
             self.usage.as_ref(),
             &self.response_id,
             &response_output,
-        ));
+            true,
+        )));
         output
     }
 
@@ -271,169 +278,8 @@ impl ByteStreamDecoder for ChatToResponsesSseDecoder {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::{Arc, Mutex};
-
-    use super::ChatToResponsesSseDecoder;
-    use crate::codec::bridge::stream::{
-        pipeline::ByteStreamDecoder, responses_completed_sse, responses_text_delta_sse,
-        StreamStatsSnapshot,
-    };
-
-    #[test]
-    fn decodes_chat_sse_events_split_across_chunks() {
-        let mut decoder = ChatToResponsesSseDecoder::default();
-
-        assert!(decoder
-            .push_chunk(b"data: {\"choices\":[{\"delta\":{\"content\":\"he")
-            .is_empty());
-        let chunks = decoder.push_chunk(b"l\"}}]}\n\ndata: [DONE]\n\n");
-
-        assert_eq!(chunks.len(), 2);
-        assert_eq!(chunks[0], responses_text_delta_sse("hel"));
-        assert_eq!(chunks[1], responses_completed_sse());
-    }
-
-    #[test]
-    fn finishes_trailing_event_without_blank_line() {
-        let mut decoder = ChatToResponsesSseDecoder::default();
-
-        assert!(decoder
-            .push_chunk(
-                b"data: {\"choices\":[{\"delta\":{\"content\":\"hel\"},\"finish_reason\":\"stop\"}]}"
-            )
-            .is_empty());
-        let chunks = decoder.finish();
-
-        assert_eq!(chunks.len(), 2);
-        assert_eq!(chunks[0], responses_text_delta_sse("hel"));
-        assert_eq!(chunks[1], responses_completed_sse());
-    }
-
-    #[test]
-    fn completed_event_carries_exact_output_items_and_state() {
-        let mut decoder = ChatToResponsesSseDecoder::new("resp_local".to_string());
-        let stats = Arc::new(Mutex::new(StreamStatsSnapshot::default()));
-        decoder.set_stats(stats.clone());
-
-        let chunks = decoder.push_chunk(
-            br#"data: {"choices":[{"delta":{"content":"hello"}}]}
-
-data: [DONE]
-
-"#,
-        );
-        let output = chunks
-            .iter()
-            .map(|chunk| std::str::from_utf8(chunk).expect("utf8 chunk"))
-            .collect::<String>();
-        let completed = output
-            .lines()
-            .find(|line| line.contains("\"type\":\"response.completed\""))
-            .and_then(|line| line.strip_prefix("data: "))
-            .expect("completed event");
-        let completed: serde_json::Value =
-            serde_json::from_str(completed).expect("completed event json");
-
-        assert_eq!(completed["response"]["id"], "resp_local");
-        assert_eq!(
-            completed["response"]["output"][0]["content"][0]["text"],
-            "hello"
-        );
-        let stats = stats.lock().expect("stats lock");
-        assert_eq!(stats.upstream_response_id, None);
-        assert_eq!(
-            stats.response_output_items,
-            completed["response"]["output"]
-                .as_array()
-                .expect("output items")
-                .clone()
-        );
-    }
-
-    #[test]
-    fn decodes_chat_sse_tool_call_to_responses_sse() {
-        let mut decoder = ChatToResponsesSseDecoder::default();
-
-        let chunks = decoder.push_chunk(
-            br#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_weather","arguments":"{\"city\":\"Paris\"}"}}]}}]}
-
-data: [DONE]
-
-"#,
-        );
-
-        assert_eq!(chunks.len(), 5);
-        let output = chunks
-            .iter()
-            .map(|chunk| std::str::from_utf8(chunk).expect("utf8 chunk"))
-            .collect::<String>();
-        assert!(output.contains("event: response.output_item.added"));
-        assert!(output.contains(r#""type":"function_call""#));
-        assert!(output.contains(r#""id":"call_1""#));
-        assert!(output.contains(r#""name":"get_weather""#));
-        assert!(output.contains("event: response.function_call_arguments.delta"));
-        assert!(output.contains(r#""delta":"{\"city\":\"Paris\"}""#));
-        assert!(output.contains("event: response.function_call_arguments.done"));
-        assert!(output.contains(r#""arguments":"{\"city\":\"Paris\"}""#));
-        assert!(output.contains("event: response.output_item.done"));
-        assert!(output.contains("event: response.completed"));
-        assert!(output.contains("\"type\":\"response.completed\""));
-        assert!(output.ends_with("data: [DONE]\n\n"));
-    }
-
-    #[test]
-    fn decodes_chat_sse_split_tool_call_arguments_to_responses_sse() {
-        let mut decoder = ChatToResponsesSseDecoder::default();
-
-        let first_chunks = decoder.push_chunk(
-            br#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_weather","arguments":"{\"city\":\"Par"}}]}}]}
-
-"#,
-        );
-        let second_chunks = decoder.push_chunk(
-            br#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"is\"}"}}]}}]}
-
-data: [DONE]
-
-"#,
-        );
-
-        assert_eq!(first_chunks.len(), 2);
-        assert_eq!(second_chunks.len(), 4);
-        let output = first_chunks
-            .iter()
-            .chain(second_chunks.iter())
-            .map(|chunk| std::str::from_utf8(chunk).expect("utf8 chunk"))
-            .collect::<String>();
-        assert!(output.contains(r#""delta":"{\"city\":\"Par""#));
-        assert!(output.contains(r#""delta":"is\"}""#));
-        assert!(output.contains(r#""arguments":"{\"city\":\"Paris\"}""#));
-    }
-
-    #[test]
-    fn keeps_usage_chunk_received_after_finish_reason() {
-        let mut decoder = ChatToResponsesSseDecoder::default();
-        let chunks = decoder.push_chunk(
-            br#"data: {"choices":[{"delta":{},"finish_reason":"stop"}]}
-
-data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":4,"total_tokens":7,"prompt_tokens_details":{"cached_tokens":1,"cache_write_tokens":2}}}
-
-data: [DONE]
-
-"#,
-        );
-
-        let output = chunks
-            .iter()
-            .map(|chunk| std::str::from_utf8(chunk).expect("utf8 chunk"))
-            .collect::<String>();
-        assert!(output.contains(r#""input_tokens":3"#));
-        assert!(output.contains(r#""output_tokens":4"#));
-        assert!(output.contains(r#""cached_tokens":1"#));
-        assert!(output.contains(r#""cache_write_tokens":2"#));
-    }
-}
+#[path = "chat_to_responses_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 #[path = "chat_to_responses_extra_tests.rs"]

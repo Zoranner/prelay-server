@@ -12,7 +12,7 @@ use futures::Stream;
 use crate::error::AppError;
 
 pub(crate) use decode::responses::responses_sse_events;
-pub(crate) use encode::responses::responses_completed_sse_with_usage;
+pub(crate) use encode::responses::ResponsesSseWriter;
 #[cfg(test)]
 pub(crate) use events::InternalFinishReason;
 pub(crate) use events::StreamStatsSnapshot;
@@ -93,10 +93,12 @@ pub(crate) async fn native_chat_sse_with_stats(
     ))
 }
 
-pub fn responses_text_delta_sse(delta: &str) -> Bytes {
+#[cfg(test)]
+pub(crate) fn responses_text_delta_sse(delta: &str) -> Bytes {
     encode::responses::responses_text_delta_sse(delta)
 }
 
-pub fn responses_completed_sse() -> Bytes {
+#[cfg(test)]
+pub(crate) fn responses_completed_sse() -> Bytes {
     encode::responses::responses_completed_sse()
 }
