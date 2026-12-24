@@ -294,6 +294,10 @@ fn deployment_catalog_configures_unanthropic_models() {
             display_name
         );
     }
+    assert_eq!(
+        anthropic.quota.as_ref().map(|quota| quota.adapter),
+        Some(QuotaAdapterKind::AlwaysFull)
+    );
 }
 
 #[test]

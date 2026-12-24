@@ -7,6 +7,7 @@ Endpoint 解析出的语言模型 ID 以 `claude-` 开头时，请求进入 Prel
 - Claude 模型必须先出现在语言模型目录和某个 Provider 的模型列表中，再由用户添加 Provider 实例并映射到 Endpoint。
 - `/v1/models` 只返回当前 Endpoint 的 Provider 映射提供的模型，不存在全局模型追加路径。
 - `unanthropic` Provider（展示名 `Not Anthropic`）按普通 Provider 配置，Key、Base URL 和协议字段都留在配置契约中；执行到本地规则引擎时不使用这些字段。
+- `unanthropic` 声明 `always_full` 本地额度适配器，查询额度时不访问上游，固定返回剩余 100%。
 
 ## 请求边界
 

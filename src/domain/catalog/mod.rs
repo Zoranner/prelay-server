@@ -128,6 +128,7 @@ pub enum QuotaAdapterKind {
     MiniMaxPlan,
     CommandCodeCredits,
     OpenCodeGoUsage,
+    AlwaysFull,
 }
 
 impl QuotaAdapterKind {
@@ -139,6 +140,7 @@ impl QuotaAdapterKind {
             "minimax_plan" => Some(Self::MiniMaxPlan),
             "commandcode_credits" => Some(Self::CommandCodeCredits),
             "opencode_go_usage" => Some(Self::OpenCodeGoUsage),
+            "always_full" => Some(Self::AlwaysFull),
             _ => None,
         }
     }
@@ -258,6 +260,7 @@ pub(super) struct RawProvider {
 #[serde(deny_unknown_fields)]
 pub(super) struct RawProviderQuota {
     pub(super) adapter: String,
+    #[serde(default)]
     pub(super) url: String,
     #[serde(default = "default_quota_auth")]
     pub(super) auth: String,

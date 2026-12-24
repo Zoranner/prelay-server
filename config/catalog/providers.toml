@@ -181,3 +181,6 @@ language_models = [
   "claude-haiku-5-5",
   "claude-fable-5-2",
 ]
+
+[providers.quota]
+adapter = "always_full"

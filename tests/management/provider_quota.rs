@@ -11,6 +11,54 @@ struct Upstream {
 }
 
 #[tokio::test]
+async fn always_full_adapter_always_reports_full_quota() {
+    let context = test_context_with_catalog(unlimited_quota_catalog()).await;
+    let credential = register(
+        &context.app,
+        "machine-unlimited-quota",
+        "S-1-5-21-unlimited-quota",
+    )
+    .await["credential"]
+        .as_str()
+        .expect("credential")
+        .to_string();
+
+    let (status, _): (StatusCode, serde_json::Value) = request_json(
+        &context.app,
+        "POST",
+        "/api/providers",
+        Some(&credential),
+        Some(serde_json::json!({
+            "name": "Unlimited Probe",
+            "provider_type": "unlimited_probe",
+            "base_url": "http://127.0.0.1:1/v1",
+            "api_key": "sk-unused"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    for _ in 0..2 {
+        let (status, quotas): (StatusCode, Vec<serde_json::Value>) = request_json(
+            &context.app,
+            "GET",
+            "/api/providers/quotas",
+            Some(&credential),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let quota = &quotas[0]["quota"];
+        let windows = quota["windows"].as_array().expect("quota windows");
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[0]["kind"], "custom");
+        assert_eq!(windows[0]["used_percent"], 0.0);
+        assert!(windows[0].get("display").is_none());
+        assert!(quota.get("error").is_none());
+    }
+}
+
+#[tokio::test]
 async fn saving_a_provider_refreshes_its_cached_quota() {
     let (base_url, upstream) = spawn_quota_upstream(70.0).await;
     let context = test_context_with_catalog(quota_catalog(&base_url)).await;
@@ -136,6 +184,35 @@ timeout_secs = 8
     std::fs::write(directory.join("models/image-generation.toml"), "")
         .expect("write image generation models");
     let catalog = ProviderCatalog::load(&directory).expect("load quota catalog");
+    let _ = std::fs::remove_dir_all(&directory);
+    catalog
+}
+
+fn unlimited_quota_catalog() -> ProviderCatalog {
+    let directory = std::env::temp_dir().join(format!(
+        "prelay-unlimited-quota-catalog-{}",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(directory.join("models")).expect("create catalog directory");
+    std::fs::write(
+        directory.join("providers.toml"),
+        r#"
+[[providers]]
+id = "unlimited_probe"
+name = "Unlimited Probe"
+auth_scheme = "bearer"
+base_url = "http://127.0.0.1:1/v1"
+protocols = ["chat_completions"]
+
+[providers.quota]
+adapter = "always_full"
+"#,
+    )
+    .expect("write providers");
+    std::fs::write(directory.join("models/language.toml"), "").expect("write language models");
+    std::fs::write(directory.join("models/image-generation.toml"), "")
+        .expect("write image generation models");
+    let catalog = ProviderCatalog::load(&directory).expect("load unlimited quota catalog");
     let _ = std::fs::remove_dir_all(&directory);
     catalog
 }

@@ -385,6 +385,14 @@ pub(super) fn validate_provider_quota(
             "供应商 {provider_id} 的额度适配器 {adapter_name} 未知"
         ))
     })?;
+    if adapter == QuotaAdapterKind::AlwaysFull {
+        return Ok(Some(CatalogQuota {
+            adapter,
+            url: String::new(),
+            auth: QuotaAuth::Bearer,
+            timeout_secs: 0,
+        }));
+    }
     let url = quota.url.trim();
     if url.is_empty() {
         return Err(ProviderCatalogError(format!(
