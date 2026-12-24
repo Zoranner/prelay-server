@@ -95,6 +95,17 @@ impl Storage {
         credential_hash(&self.db, identity_id).await
     }
 
+    pub async fn identity_display_name(
+        &self,
+        identity_id: &str,
+    ) -> Result<Option<String>, StorageError> {
+        Ok(identities::Entity::find_by_id(identity_id)
+            .one(&self.db)
+            .await?
+            .map(|identity| identity.display_name)
+            .filter(|name| !name.trim().is_empty()))
+    }
+
     pub async fn list_identity_directory(
         &self,
     ) -> Result<Vec<IdentityDirectoryEntry>, StorageError> {

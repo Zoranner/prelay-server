@@ -27,6 +27,7 @@ mod auth;
 mod candidates;
 mod fixtures;
 mod native_budget;
+mod new_year_egg;
 mod routing;
 mod sessions;
 mod streaming;

@@ -9,6 +9,7 @@ mod endpoint_resolver;
 pub mod error;
 mod images;
 mod models;
+mod new_year_egg;
 mod pacing;
 mod policy_egg;
 mod responses;

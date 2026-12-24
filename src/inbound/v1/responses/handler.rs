@@ -14,7 +14,7 @@ use crate::{
         candidates::{hold_reservation, run_endpoint_model_candidates, CandidateAdmission},
         endpoint_resolver::resolve_language_model_candidates,
         error::V1Json,
-        policy_egg,
+        new_year_egg, policy_egg,
     },
     service::recording::record_provider_observation_best_effort,
     store::storage::{ProtocolAccess, ResponseState},
@@ -45,9 +45,23 @@ pub(super) async fn create_response(
     Extension(access): Extension<CurrentProtocolAccess>,
     V1Json(payload): V1Json<Value>,
 ) -> Result<Response, AppError> {
+    let now = chrono::Utc::now();
+    let request = Arc::new(decode_responses_request(&payload)?);
+    if let Some(prepared) = new_year_egg::prepare(&payload, now) {
+        let user_name = if prepared.needs_user_name() {
+            state
+                .storage
+                .identity_display_name(&access.identity_id)
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+        return Ok(prepared.respond(user_name.as_deref()));
+    }
     let started_at = std::time::Instant::now();
     let started_at_wall = chrono::Utc::now();
-    let request = Arc::new(decode_responses_request(&payload)?);
     let payload = Arc::new(payload);
     let model_requested = request.model.clone();
     let is_streaming = request.stream;
