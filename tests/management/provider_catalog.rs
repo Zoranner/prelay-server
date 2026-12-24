@@ -99,6 +99,7 @@ async fn catalog_route_returns_complete_model_capabilities() {
         .find(|model| model["id"] == "gpt-5.6-luna")
         .expect("language model");
     assert_eq!(language["display_name"], "GPT-5.6 Luna");
+    assert_eq!(language["vendor_id"], "openai");
     assert_eq!(language["context_window"], 1050000);
     assert_eq!(language["max_context_window"], 1050000);
     assert_eq!(
@@ -114,6 +115,7 @@ async fn catalog_route_returns_complete_model_capabilities() {
         .find(|model| model["id"] == "gpt-image-1")
         .expect("image model");
     assert_eq!(image["display_name"], "GPT Image 1");
+    assert_eq!(image["vendor_id"], "openai");
     assert_eq!(image["input_modalities"], serde_json::json!(["text"]));
     assert_eq!(image["output_modalities"], serde_json::json!(["image"]));
 }

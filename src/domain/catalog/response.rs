@@ -10,6 +10,7 @@ pub(super) fn language_model_response(
 ) -> CatalogLanguageModelResponse {
     CatalogLanguageModelResponse {
         id: model.id.clone(),
+        vendor_id: model.vendor_id.clone(),
         display_name: model.display_name.clone(),
         description: model.description.clone(),
         reasoning_efforts: model.reasoning_efforts.clone(),
@@ -49,6 +50,7 @@ pub(super) fn image_generation_model_response(
 ) -> CatalogImageGenerationModelResponse {
     CatalogImageGenerationModelResponse {
         id: model.id.clone(),
+        vendor_id: model.vendor_id.clone(),
         display_name: model.display_name.clone(),
         description: model.description.clone(),
         input_modalities: model.input_modalities.clone(),

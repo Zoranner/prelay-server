@@ -37,8 +37,10 @@ fn response_contains_complete_model_catalog() {
         .expect("image model");
 
     assert_eq!(language.display_name, "GPT-5.6 Luna");
+    assert_eq!(language.vendor_id.as_deref(), Some("openai"));
     assert!(language.context_window.is_some());
     assert_eq!(image.display_name, "GPT Image 1");
+    assert_eq!(image.vendor_id.as_deref(), Some("openai"));
     assert!(image
         .output_modalities
         .as_ref()

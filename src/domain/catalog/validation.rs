@@ -13,6 +13,7 @@ pub(super) fn validate_language_model(
     model_id: &str,
     model: &RawLanguageModel,
 ) -> Result<(), ProviderCatalogError> {
+    validate_vendor_id(model_id, model.vendor_id.as_deref())?;
     validate_context_window(model_id, model.context_window, model.max_context_window)?;
     if model
         .effective_context_window_percent
@@ -48,6 +49,7 @@ pub(super) fn validate_image_generation_model(
     model_id: &str,
     model: &RawImageGenerationModel,
 ) -> Result<(), ProviderCatalogError> {
+    validate_vendor_id(model_id, model.vendor_id.as_deref())?;
     validate_modalities(
         model_id,
         "输入",
@@ -67,6 +69,15 @@ pub(super) fn validate_image_generation_model(
         ("输出格式", model.output_formats.as_deref()),
     ] {
         validate_nonempty_values(model_id, label, values)?;
+    }
+    Ok(())
+}
+
+fn validate_vendor_id(model_id: &str, vendor_id: Option<&str>) -> Result<(), ProviderCatalogError> {
+    if vendor_id.is_some_and(|value| value.trim().is_empty() || value.trim() != value) {
+        return Err(ProviderCatalogError(format!(
+            "模型 {model_id} 的厂商 ID 无效"
+        )));
     }
     Ok(())
 }

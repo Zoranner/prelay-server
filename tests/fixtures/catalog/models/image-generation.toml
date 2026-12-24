@@ -2,6 +2,7 @@
 
 [[models]]
 id = "gpt-image-1"
+vendor_id = "openai"
 display_name = "GPT Image 1"
 description = "测试用图像生成模型"
 input_modalities = ["text"]

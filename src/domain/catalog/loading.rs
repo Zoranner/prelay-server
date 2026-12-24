@@ -47,6 +47,7 @@ pub(super) fn load_language_models(
             id.clone(),
             CatalogLanguageModel {
                 id,
+                vendor_id: model.vendor_id,
                 display_name,
                 description: model.description,
                 reasoning_efforts: model.reasoning_efforts,
@@ -131,6 +132,7 @@ pub(super) fn load_image_generation_models(
             id.clone(),
             CatalogImageGenerationModel {
                 id,
+                vendor_id: model.vendor_id,
                 display_name,
                 description: model.description,
                 input_modalities: model.input_modalities,

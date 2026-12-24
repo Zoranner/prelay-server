@@ -27,6 +27,7 @@ pub struct ProviderCatalog {
 #[derive(Debug, Clone)]
 pub struct CatalogLanguageModel {
     pub id: String,
+    pub vendor_id: Option<String>,
     pub display_name: String,
     pub description: Option<String>,
     pub reasoning_efforts: Option<Vec<String>>,
@@ -57,6 +58,7 @@ pub struct CatalogLanguageModel {
 #[derive(Debug, Clone)]
 pub struct CatalogImageGenerationModel {
     pub id: String,
+    pub vendor_id: Option<String>,
     pub display_name: String,
     pub description: Option<String>,
     pub input_modalities: Option<Vec<String>>,
@@ -175,6 +177,7 @@ impl std::error::Error for ProviderCatalogError {}
 #[derive(Debug, Deserialize)]
 pub(super) struct RawLanguageModel {
     pub(super) id: String,
+    pub(super) vendor_id: Option<String>,
     pub(super) display_name: String,
     pub(super) description: Option<String>,
     pub(super) reasoning_efforts: Option<Vec<String>>,
@@ -206,6 +209,7 @@ pub(super) struct RawLanguageModel {
 #[derive(Debug, Deserialize)]
 pub(super) struct RawImageGenerationModel {
     pub(super) id: String,
+    pub(super) vendor_id: Option<String>,
     pub(super) display_name: String,
     pub(super) description: Option<String>,
     pub(super) input_modalities: Option<Vec<String>>,

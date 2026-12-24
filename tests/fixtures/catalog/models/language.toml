@@ -2,6 +2,7 @@
 
 [[models]]
 id = "gpt-5.6-luna"
+vendor_id = "openai"
 display_name = "GPT-5.6 Luna"
 description = "测试用语言模型"
 reasoning_efforts = ["low", "medium", "high", "xhigh"]
@@ -15,6 +16,7 @@ priority = 0
 
 [[models]]
 id = "gpt-5.6-terra"
+vendor_id = "openai"
 display_name = "GPT-5.6 Terra"
 description = "测试用语言模型"
 context_window = 1050000
@@ -25,6 +27,7 @@ priority = 1
 
 [[models]]
 id = "gpt-5.6-sol"
+vendor_id = "openai"
 display_name = "GPT-5.6 Sol"
 description = "测试用语言模型"
 context_window = 1050000
@@ -35,6 +38,7 @@ priority = 2
 
 [[models]]
 id = "gpt-6-astra"
+vendor_id = "openai"
 display_name = "GPT-6 Astra"
 description = "测试用语言模型"
 context_window = 1050000
@@ -45,6 +49,7 @@ priority = 3
 
 [[models]]
 id = "deepseek-v4-flash"
+vendor_id = "deepseek"
 display_name = "DeepSeek V4 Flash"
 description = "测试用语言模型"
 context_window = 1048576
@@ -55,6 +60,7 @@ priority = 4
 
 [[models]]
 id = "deepseek-v4-pro"
+vendor_id = "deepseek"
 display_name = "DeepSeek V4 Pro"
 description = "测试用语言模型"
 context_window = 1048576
@@ -65,6 +71,7 @@ priority = 5
 
 [[models]]
 id = "k3"
+vendor_id = "kimi"
 display_name = "Kimi K3"
 description = "测试用语言模型"
 reasoning_efforts = ["low", "high", "max"]
