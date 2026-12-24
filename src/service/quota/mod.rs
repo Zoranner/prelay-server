@@ -16,7 +16,6 @@ use base64::Engine;
 use chrono::Utc;
 use prelay_protocol::{
     ProviderQuota, ProviderQuotaMode, ProviderQuotaResponse, QuotaError, QuotaErrorCode,
-    QuotaWindow, QuotaWindowKind,
 };
 use sha2::{Digest, Sha256};
 
@@ -210,7 +209,7 @@ impl QuotaService {
             return quota_with_error(QuotaErrorCode::Unsupported, "该供应商没有接入额度接口");
         };
         if quota.adapter == QuotaAdapterKind::AlwaysFull {
-            return always_full_quota();
+            return adapter::always_full_quota();
         }
         let api_key = match storage
             .decrypt_provider_key(owner_identity_id, &provider.id)
@@ -234,30 +233,10 @@ impl QuotaService {
         if let Some(cached) = self.lock_cache().get(&key) {
             return cached;
         }
-        let result = tokio::time::timeout(PROVIDER_TIMEOUT, async {
-            match quota.adapter {
-                QuotaAdapterKind::DeepSeekBalance => {
-                    adapter::deepseek::fetch(&self.client, &provider.base_url, quota, api_key).await
-                }
-                QuotaAdapterKind::MiniMaxPlan => {
-                    adapter::minimax::fetch(&self.client, &provider.base_url, quota, api_key).await
-                }
-                QuotaAdapterKind::GlmCodingPlan => {
-                    adapter::glm::fetch(&self.client, &provider.base_url, quota, api_key).await
-                }
-                QuotaAdapterKind::KimiCodeUsages => {
-                    adapter::kimi::fetch(&self.client, &provider.base_url, quota, api_key).await
-                }
-                QuotaAdapterKind::CommandCodeCredits => {
-                    adapter::commandcode::fetch(&self.client, &provider.base_url, quota, api_key)
-                        .await
-                }
-                QuotaAdapterKind::OpenCodeGoUsage => {
-                    adapter::opencode::fetch(&self.client, &provider.base_url, quota, api_key).await
-                }
-                QuotaAdapterKind::AlwaysFull => Ok(always_full_quota()),
-            }
-        })
+        let result = tokio::time::timeout(
+            PROVIDER_TIMEOUT,
+            adapter::fetch(&self.client, &provider.base_url, quota, api_key),
+        )
         .await;
         let result = match result {
             Ok(result) => result,
@@ -397,26 +376,6 @@ fn quota_with_error(code: QuotaErrorCode, message: impl Into<String>) -> Provide
             message: message.into(),
         }),
         read_at: None,
-        stale: false,
-    }
-}
-
-fn always_full_quota() -> ProviderQuota {
-    ProviderQuota {
-        plan: None,
-        windows: vec![QuotaWindow {
-            kind: QuotaWindowKind::Custom,
-            span_secs: None,
-            used_percent: 0.0,
-            resets_at: None,
-            remaining: None,
-            limit: None,
-            unit: None,
-            display: None,
-        }],
-        balance: None,
-        error: None,
-        read_at: Some(Utc::now().to_rfc3339()),
         stale: false,
     }
 }
