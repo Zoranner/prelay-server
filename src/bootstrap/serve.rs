@@ -2,7 +2,6 @@ use std::{path::Path, sync::Arc};
 
 use crate::{
     domain::catalog::ProviderCatalog,
-    inbound,
     outbound::{
         client,
         integrations::{
@@ -44,7 +43,7 @@ pub async fn serve() -> anyhow::Result<()> {
         )
         .init();
 
-    inbound::limits::initialize_from_environment().map_err(anyhow::Error::msg)?;
+    crate::service::response::limits::initialize_from_environment().map_err(anyhow::Error::msg)?;
     let provider_catalog = Arc::new(ProviderCatalog::load(&catalog_directory())?);
     let database_config = DatabaseConfig::from_environment()?;
     let db = connect(&database_config).await?;
@@ -112,7 +111,8 @@ pub async fn serve() -> anyhow::Result<()> {
 
     let upstream_policy = client::initialize_from_environment().map_err(anyhow::Error::msg)?;
     // 图片预算的默认值按协议入口上限推导，入口上限已在启动时先初始化。
-    inbound::v1::initialize_image_budget_from_environment().map_err(anyhow::Error::msg)?;
+    crate::service::response::remote::responses::image_budget::initialize_from_environment()
+        .map_err(anyhow::Error::msg)?;
     let client = client::build_client(upstream_policy)?;
     let client_update_client = client_update::http_client_from_environment(
         upstream_policy.connect_timeout,

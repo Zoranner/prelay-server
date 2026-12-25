@@ -2,7 +2,7 @@ use super::*;
 use std::{path::Path, sync::Arc};
 
 use crate::domain::catalog::ProviderCatalog;
-use crate::inbound::v1::endpoint_resolver::create_empty_test_endpoint_auth;
+use crate::inbound::v1::test_support::create_empty_test_endpoint_auth;
 
 #[tokio::test]
 async fn claude_model_requires_endpoint_mapping() {

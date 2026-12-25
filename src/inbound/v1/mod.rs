@@ -1,18 +1,15 @@
 use axum::{extract::DefaultBodyLimit, middleware, Router};
 
-use crate::{inbound::limits, AppState};
+use crate::{service::response::limits, AppState};
 
 pub mod auth;
-mod candidates;
 mod chat;
-mod endpoint_resolver;
 pub mod error;
 mod images;
 mod models;
-mod new_year_egg;
-mod pacing;
-mod policy_egg;
 mod responses;
+#[cfg(test)]
+mod test_support;
 
 pub fn router(state: AppState) -> Router {
     Router::new()
@@ -30,10 +27,6 @@ pub fn router(state: AppState) -> Router {
         .method_not_allowed_fallback(error::V1Error::method_not_allowed)
 }
 
-pub fn initialize_image_budget_from_environment() -> Result<(), String> {
-    responses::image_budget::initialize_from_environment().map(|_| ())
-}
-
 #[cfg(test)]
 mod tests {
     use axum::{
@@ -46,7 +39,7 @@ mod tests {
     use serde_json::Value;
     use tower::ServiceExt;
 
-    use crate::inbound::limits;
+    use crate::service::response::limits;
 
     #[tokio::test]
     async fn protocol_body_limit_accepts_screenshot_session_payloads() {

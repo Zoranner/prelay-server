@@ -17,14 +17,12 @@ use crate::{
     },
     domain::activity::{RawStreamContentCapture, RawStreamProtocol, SessionContext},
     error::AppError,
-    inbound::v1::{
-        auth::CurrentProtocolAccess,
-        candidates::{StreamCompletion, StreamSettlement},
-        endpoint_resolver::ResolvedEndpointProvider,
-    },
+    inbound::v1::auth::CurrentProtocolAccess,
     service::{
         failover::{failure_policy, upstream_status_policy},
         recording::{record_image_stream_with_journal, ImageStreamRecording, StreamRollout},
+        response::admission::ResolvedEndpointProvider,
+        response::remote::candidates::{StreamCompletion, StreamSettlement},
         upstream_errors::upstream_observability,
     },
     store::storage::ProtocolAccess,

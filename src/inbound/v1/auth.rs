@@ -5,7 +5,10 @@ use axum::{
     response::Response,
 };
 
-use crate::{domain::activity::rollout::SessionContext, error::AppError, AppState};
+use crate::{
+    domain::activity::rollout::SessionContext, error::AppError, service::response::ResponseAccess,
+    store::storage::ProtocolAccess, AppState,
+};
 
 #[derive(Clone, Debug)]
 pub struct CurrentProtocolAccess {
@@ -19,6 +22,26 @@ pub struct CurrentProtocolAccess {
 }
 
 impl CurrentProtocolAccess {
+    pub(crate) fn response_access(&self) -> ResponseAccess {
+        ResponseAccess {
+            identity_id: self.identity_id.clone(),
+            endpoint_id: self.endpoint_id.clone(),
+            endpoint_name: self.endpoint_name.clone(),
+            session_id: self.session_id.clone(),
+            thread_id: self.thread_id.clone(),
+            window_id: self.window_id.clone(),
+            window_generation: self.window_generation,
+        }
+    }
+
+    pub(crate) fn endpoint_access(&self) -> ProtocolAccess {
+        ProtocolAccess {
+            identity_id: self.identity_id.clone(),
+            endpoint_id: self.endpoint_id.clone(),
+            endpoint_name: self.endpoint_name.clone(),
+        }
+    }
+
     /// 请求级会话标识：优先 thread，其次 session，最后使用会话回退值。
     pub fn session_key(&self, fallback: &str) -> String {
         self.thread_id

@@ -6,13 +6,14 @@ use serde_json::Value;
 
 use crate::{
     error::AppError,
-    inbound::v1::{
-        auth::CurrentProtocolAccess,
-        candidates::{hold_reservation, run_endpoint_model_candidates, CandidateAdmission},
-        endpoint_resolver::resolve_endpoint_model_candidates,
-        error::V1Json,
+    inbound::v1::{auth::CurrentProtocolAccess, error::V1Json},
+    service::{
+        recording::record_provider_observation_best_effort,
+        response::admission::resolve_candidates,
+        response::remote::candidates::{
+            hold_reservation, run_endpoint_model_candidates, CandidateAdmission,
+        },
     },
-    service::recording::record_provider_observation_best_effort,
     store::storage::ProtocolAccess,
     AppState,
 };
@@ -53,9 +54,10 @@ pub(super) async fn create_image_generation(
         started_at,
         started_at_wall,
     };
-    let candidates = resolve_endpoint_model_candidates(
+    let endpoint_access = access.endpoint_access();
+    let candidates = resolve_candidates(
         &state,
-        &access,
+        &endpoint_access,
         &model,
         IMAGE_GENERATIONS_PROTOCOL,
         session_key.as_deref(),

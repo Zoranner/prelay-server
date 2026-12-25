@@ -1,7 +1,9 @@
 use super::*;
 use crate::domain::activity::ContentEventBody;
-use crate::inbound::v1::responses::image_budget::ImageBudgetPolicy;
-use crate::inbound::v1::responses::native_input::{budget_input_items, prepare_native_input};
+use crate::service::response::remote::responses::image_budget::ImageBudgetPolicy;
+use crate::service::response::remote::responses::native_input::{
+    budget_input_items, prepare_native_input,
+};
 
 #[test]
 fn image_budget_trims_the_exact_items_sent_upstream() {

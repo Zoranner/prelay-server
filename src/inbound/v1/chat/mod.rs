@@ -2,7 +2,6 @@ use axum::{routing::post, Router};
 
 use crate::AppState;
 
-mod candidate;
 mod handler;
 
 #[cfg(test)]

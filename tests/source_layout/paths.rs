@@ -106,7 +106,6 @@ fn source_modules_use_domain_directories() {
         "codec/providers/spec/urls.rs",
         "inbound/v1/chat/mod.rs",
         "inbound/v1/chat/handler.rs",
-        "inbound/v1/chat/candidate.rs",
         "inbound/v1/chat/tests/auth.rs",
         "inbound/v1/chat/tests/candidates.rs",
         "inbound/v1/chat/tests/fixtures.rs",
@@ -124,10 +123,6 @@ fn source_modules_use_domain_directories() {
         "inbound/v1/images/tests/streaming.rs",
         "inbound/v1/responses/mod.rs",
         "inbound/v1/responses/handler.rs",
-        "inbound/v1/responses/candidate.rs",
-        "inbound/v1/responses/native.rs",
-        "inbound/v1/responses/chat.rs",
-        "inbound/v1/responses/sessions.rs",
         "inbound/v1/responses/tests/auth.rs",
         "inbound/v1/responses/tests/candidates.rs",
         "inbound/v1/responses/tests/fixtures.rs",
@@ -135,6 +130,8 @@ fn source_modules_use_domain_directories() {
         "inbound/v1/responses/tests/routing.rs",
         "inbound/v1/responses/tests/sessions.rs",
         "inbound/v1/responses/tests/streaming.rs",
+        "inbound/v1/test_support.rs",
+        "inbound/v1/test_support/shared_test_support.rs",
         "store/schema/anthropic_removal.rs",
         "store/schema/mod.rs",
         "store/schema/indexes.rs",
@@ -148,7 +145,17 @@ fn source_modules_use_domain_directories() {
         "store/storage/activities.rs",
     ];
 
+    assert_paths_absent(
+        &source_root,
+        super::response_paths::OBSOLETE_RESPONSE_FILES,
+        "obsolete response module",
+    );
     assert_paths_absent(&source_root, &obsolete_files, "obsolete source module");
+    assert_paths_present(
+        &source_root,
+        super::response_paths::REQUIRED_RESPONSE_FILES,
+        "required response module",
+    );
     assert_paths_present(&source_root, &required_files, "required source module");
     assert_legacy_module_identifiers_absent(
         &source_root.join("codec/bridge/mod.rs"),

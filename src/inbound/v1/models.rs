@@ -81,7 +81,7 @@ mod tests {
 
     use super::list_models;
     use crate::domain::catalog::ProviderCatalog;
-    use crate::inbound::v1::endpoint_resolver::{
+    use crate::inbound::v1::test_support::{
         create_empty_test_endpoint_auth, create_test_endpoint_auth,
         create_test_endpoint_auth_with_candidates, test_provider, test_provider_with_capabilities,
     };

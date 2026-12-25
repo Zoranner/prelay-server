@@ -18,7 +18,7 @@ use super::{handler::create_chat_completion, router};
 pub(crate) use crate::inbound::v1::error::V1Json;
 use crate::{
     domain::registry::ProviderCapabilityOverrides,
-    inbound::v1::endpoint_resolver::{
+    inbound::v1::test_support::{
         create_shared_test_endpoint_auth, create_shared_test_endpoint_auth_pair,
         create_test_endpoint_auth, create_test_endpoint_auth_with_candidates, test_provider,
         test_provider_with_capabilities,
