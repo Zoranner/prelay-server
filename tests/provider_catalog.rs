@@ -122,6 +122,30 @@ fn deployment_catalog_uses_total_context_windows_for_gpt_models() {
 }
 
 #[test]
+fn deployment_catalog_gpt_reasoning_efforts_match_official_support() {
+    let catalog =
+        ProviderCatalog::load(Path::new("config/catalog")).expect("load deployment catalog");
+
+    for model_id in ["gpt-6.1-terra", "gpt-6-luna"] {
+        let model = catalog.language_model(model_id).expect("gpt model");
+        let efforts = model.reasoning_efforts.as_deref().unwrap_or_default();
+        assert!(
+            efforts.iter().any(|effort| effort.as_str() == "none"),
+            "{model_id} should expose none"
+        );
+    }
+
+    for model_id in ["gpt-6.2-sol", "gpt-6.3-astra"] {
+        let model = catalog.language_model(model_id).expect("gpt model");
+        let efforts = model.reasoning_efforts.as_deref().unwrap_or_default();
+        assert!(
+            !efforts.iter().any(|effort| effort.as_str() == "none"),
+            "{model_id} should not expose none"
+        );
+    }
+}
+
+#[test]
 fn deployment_catalog_declares_context_limits_consistently() {
     let catalog =
         ProviderCatalog::load(Path::new("config/catalog")).expect("load deployment catalog");
