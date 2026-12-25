@@ -148,6 +148,23 @@ fn deployment_catalog_gpt_reasoning_efforts_match_official_support() {
 }
 
 #[test]
+fn deployment_catalog_image_models_accept_image_input() {
+    let catalog =
+        ProviderCatalog::load(Path::new("config/catalog")).expect("load deployment catalog");
+
+    for model_id in ["gpt-image-2", "gpt-image-1.5"] {
+        let model = catalog
+            .image_generation_model(model_id)
+            .expect("image generation model");
+        assert_eq!(
+            model.input_modalities,
+            Some(vec!["text".to_string(), "image".to_string()])
+        );
+        assert_eq!(model.output_modalities, Some(vec!["image".to_string()]));
+    }
+}
+
+#[test]
 fn deployment_catalog_declares_context_limits_consistently() {
     let catalog =
         ProviderCatalog::load(Path::new("config/catalog")).expect("load deployment catalog");
