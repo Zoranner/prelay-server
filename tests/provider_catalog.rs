@@ -8,6 +8,8 @@ use std::{
 use prelay_protocol::ProviderProtocol;
 use prelay_server::domain::catalog::{ProviderCatalog, ProviderStatus};
 
+#[path = "provider_catalog/claude_models.rs"]
+mod claude_models;
 #[path = "provider_catalog/headers.rs"]
 mod headers;
 #[path = "provider_catalog/instructions.rs"]
