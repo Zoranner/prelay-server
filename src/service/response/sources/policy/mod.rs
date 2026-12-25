@@ -9,18 +9,23 @@ pub(crate) fn applies_to(model: &str) -> bool {
 }
 
 pub(crate) fn reply_for_chat(payload: &Value) -> PolicyReply {
-    replies::reply_for(&latest_chat_user_text(payload))
+    replies::reply_for(&latest_chat_user_text(payload), rand::random())
 }
 
 #[cfg(test)]
 pub(crate) fn reply_for_text(text: &str) -> PolicyReply {
-    replies::reply_for(text)
+    replies::reply_for(text, 1.0)
+}
+
+#[cfg(test)]
+pub(crate) fn reply_for_text_with_roll(text: &str, roll: f32) -> PolicyReply {
+    replies::reply_for(text, roll)
 }
 
 pub(crate) fn reply_for_responses(payload: &Value, input_items: &[Value]) -> PolicyReply {
     let current = latest_responses_user_text(payload);
     if !current.is_empty() {
-        return replies::reply_for(&current);
+        return replies::reply_for(&current, rand::random());
     }
     let text = input_items
         .iter()
@@ -31,7 +36,7 @@ pub(crate) fn reply_for_responses(payload: &Value, input_items: &[Value]) -> Pol
                 .map_or_else(|| content_text(item), content_text)
         })
         .unwrap_or_default();
-    replies::reply_for(&text)
+    replies::reply_for(&text, rand::random())
 }
 
 pub(crate) fn latest_chat_user_text(payload: &Value) -> String {

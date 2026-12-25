@@ -99,10 +99,13 @@ async fn policy_response_is_persisted_for_previous_response_id() {
     .expect("continue from stored local response");
     let second_body = response_json(second).await;
 
-    assert!(second_body["output"][0]["content"][0]["text"]
+    let content = second_body["output"][0]["content"][0]["text"]
         .as_str()
-        .expect("continued response content")
-        .contains("维持原决定"));
+        .expect("continued response content");
+    assert!(
+        content.contains("维持原决定") || content.contains("中国大陆"),
+        "unexpected local reply: {content}"
+    );
 }
 
 #[tokio::test]

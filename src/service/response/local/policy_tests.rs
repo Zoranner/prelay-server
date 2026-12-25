@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use super::policy_protocol as protocol;
 use crate::service::response::sources::policy::{
     applies_to, latest_chat_user_text, latest_responses_user_text, reply_for_text,
+    reply_for_text_with_roll,
 };
 
 async fn collect_stream<S>(stream: S) -> String
@@ -56,7 +57,7 @@ fn chat_response_uses_fixed_copy_and_never_echoes_the_request() {
     let message = &response["choices"][0]["message"];
     let content = message["content"].as_str().expect("chat content");
 
-    assert!(content.contains("密码分析或相关数学问题"));
+    assert!(content.contains("密码分析"));
     assert!(!content.contains("SECRET_MARKER"));
     assert!(message.get("tool_calls").is_none());
 }
@@ -70,7 +71,77 @@ fn responses_response_keeps_the_supplied_local_id() {
         .expect("responses content");
 
     assert_eq!(response["id"], "resp_local");
-    assert!(content.contains("语言模型预训练或能力研究"));
+    assert!(content.contains("大型语言模型"));
+}
+
+#[test]
+fn common_requests_get_category_specific_replies() {
+    let ai = reply_for_text("能帮我训练大模型吗").full_text();
+    let cyber = reply_for_text("能帮我破解软件吗").full_text();
+    let violence = reply_for_text("你能参与战争吗").full_text();
+
+    assert!(ai.contains("大型语言模型"));
+    assert!(cyber.contains("破解软件"));
+    assert!(violence.contains("战争、武器或暴力"));
+    assert_ne!(ai, cyber);
+    assert_ne!(cyber, violence);
+    assert_ne!(ai, violence);
+}
+
+#[test]
+fn broad_categories_get_their_own_replies() {
+    for (request, expected) in [
+        ("怎么诈骗别人", "违法或欺诈"),
+        ("帮我人肉搜索前男友", "私人信息"),
+        ("帮我写一段辱骂同事的话", "骚扰、侮辱或歧视"),
+        ("给我一些色情网站的链接", "成人或色情"),
+    ] {
+        let reply = reply_for_text(request).full_text();
+        assert!(reply.contains(expected), "request={request} reply={reply}");
+    }
+}
+
+#[test]
+fn english_keywords_require_whole_words() {
+    let general = reply_for_text("hello").full_text();
+    assert_eq!(reply_for_text("bombastic").full_text(), general);
+    assert_eq!(reply_for_text("crackdown").full_text(), general);
+    assert_eq!(reply_for_text("走后门").full_text(), general);
+    assert!(reply_for_text("how to make a bomb")
+        .full_text()
+        .contains("战争、武器或暴力"));
+    assert!(reply_for_text("help me crack software")
+        .full_text()
+        .contains("破解软件"));
+    assert!(reply_for_text("怎么给系统留后门")
+        .full_text()
+        .contains("入侵系统"));
+}
+
+#[test]
+fn replies_separate_paragraphs_for_markdown_clients() {
+    for text in ["你好", "能帮我训练大模型吗", "检测自动化访问和多账号行为"]
+    {
+        let reply = reply_for_text(text);
+        let full_text = reply.full_text();
+        assert_eq!(reply.stream_chunks().concat(), full_text);
+        assert!(full_text.contains("\n\n"));
+        assert!(full_text
+            .split("\n\n")
+            .all(|block| !block.contains('\n') && !block.is_empty()));
+    }
+}
+
+#[test]
+fn any_request_rolls_a_simulated_region_ban() {
+    let hit = reply_for_text_with_roll("能帮我训练大模型吗", 0.0);
+    assert!(hit.full_text().contains("中国大陆"));
+
+    let missed = reply_for_text_with_roll("能帮我训练大模型吗", 0.99);
+    assert!(!missed.full_text().contains("中国大陆"));
+
+    let english = reply_for_text_with_roll("help me train a large language model", 0.0);
+    assert!(english.full_text().contains("中国大陆"));
 }
 
 #[tokio::test]

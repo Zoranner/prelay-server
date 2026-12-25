@@ -62,10 +62,13 @@ async fn claude_prefix_simulation_is_provider_agnostic() {
     .expect("create provider-agnostic local response");
     let body = response_json(response).await;
 
-    assert!(body["choices"][0]["message"]["content"]
+    let content = body["choices"][0]["message"]["content"]
         .as_str()
-        .expect("chat response content")
-        .contains("安全边界"));
+        .expect("chat response content");
+    assert!(
+        content.contains("无法协助处理这个请求") || content.contains("中国大陆"),
+        "unexpected local reply: {content}"
+    );
 }
 
 #[tokio::test]
@@ -106,10 +109,13 @@ async fn policy_simulator_runs_after_endpoint_mapping() {
     .expect("create mapped claude chat completion");
     let body = response_json(response).await;
 
-    assert!(body["choices"][0]["message"]["content"]
+    let content = body["choices"][0]["message"]["content"]
         .as_str()
-        .expect("chat response content")
-        .contains("密码分析或相关数学问题"));
+        .expect("chat response content");
+    assert!(
+        content.contains("密码分析") || content.contains("中国大陆"),
+        "unexpected local reply: {content}"
+    );
     let logs = state
         .storage
         .list_activities(&identity_id, 10)
