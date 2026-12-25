@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust, Serde, Base64 0.22, Axum, Reqwest, Tauri.
 
-**Spec:** `docs/superpowers/specs/2026-08-31-binary-plugin-bundles-design.md`
+**Spec:** `docs/specs/2026-08-31-binary-plugin-bundles-design.md`
 
 ## Global Constraints
 

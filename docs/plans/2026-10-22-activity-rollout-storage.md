@@ -10,7 +10,7 @@
 
 **Tech Stack:** Rust 2021、Axum、Tokio、SeaORM、PostgreSQL、serde_json、sha2、chrono、tempfile（仅测试）。
 
-**Spec:** `docs/superpowers/specs/2026-10-22-activity-rollout-storage-design.md`
+**Spec:** `docs/specs/2026-10-22-activity-rollout-storage-design.md`
 
 ## Global Constraints
 
@@ -731,7 +731,7 @@ Expected: all pass.
 **Files:**
 - Modify: `README.md`
 - Modify: `deploy/docker-compose.yml`
-- Modify: `docs/superpowers/specs/2026-08-31-activity-memory-design.md`
+- Modify: `docs/specs/2026-08-31-activity-memory-design.md`
 
 - [ ] **Step 1: Update README**
 

@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust（`prelay-protocol`、`prelay-server`）、Nuxt/Vue/TypeScript（`prelay-client`）、Tauri。
 
-**Spec:** `docs/superpowers/specs/2026-11-22-quota-contract-design.md`
+**Spec:** `docs/specs/2026-11-22-quota-contract-design.md`
 
 ## Global Constraints
 
@@ -760,7 +760,7 @@ git commit -m "重建额度列展示模型" -m "- 窗口文案和环位改由 ki
 ### Task 5: 发布前核对
 
 **Files:**
-- Modify: `docs/superpowers/specs/2026-11-17-quota-design.md`（标注被本设计取代）
+- Modify: `docs/specs/2026-11-17-quota-design.md`（标注被本设计取代）
 
 - [ ] **Step 0: 标注旧设计**
 
@@ -795,7 +795,7 @@ Expected: 通过；服务端全量库测试如缺少 `TEST_POSTGRES_URL`，单�
 - [ ] **Step 3: 提交旧设计标注**
 
 ```powershell
-git add docs/superpowers/specs/2026-11-17-quota-design.md
+git add docs/specs/2026-11-17-quota-design.md
 git commit -m "标注额度旧设计已取代" -m "- 新协议和展示以 2026-11-22 设计为准"
 ```
 

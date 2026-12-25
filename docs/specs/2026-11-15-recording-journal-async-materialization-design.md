@@ -33,7 +33,7 @@
 
 ## 与现有会话内容设计的关系
 
-会话正文的事件类型、窗口/轮次规则、历史重放去重和每线程一份 JSONL 的格式，以 `docs/superpowers/specs/2026-11-04-conversation-content-source-design.md` 为准。本文只改变这些事件的写入时机、提交边界和恢复方式，不重新定义事件格式，也不引入第二份正文来源。
+会话正文的事件类型、窗口/轮次规则、历史重放去重和每线程一份 JSONL 的格式，以 `docs/specs/2026-11-04-conversation-content-source-design.md` 为准。本文只改变这些事件的写入时机、提交边界和恢复方式，不重新定义事件格式，也不引入第二份正文来源。
 
 ## 目标
 

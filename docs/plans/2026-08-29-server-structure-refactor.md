@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust 2021、Axum、SeaORM、Serde、Tokio、Cargo integration tests。
 
-**Spec:** `docs/superpowers/specs/2026-08-29-server-structure-design.md`
+**Spec:** `docs/specs/2026-08-29-server-structure-design.md`
 
 ## Global Constraints
 
@@ -180,8 +180,8 @@
 **Files:**
 - Create: `src/observability/stream_stats/{mod.rs,record.rs,state.rs,persistence.rs,tests.rs}`
 - Modify: `tests/source_layout.rs`
-- Modify: `docs/superpowers/specs/2026-08-29-server-structure-design.md`
-- Modify: `docs/superpowers/plans/2026-08-29-server-structure-refactor.md`
+- Modify: `docs/specs/2026-08-29-server-structure-design.md`
+- Modify: `docs/plans/2026-08-29-server-structure-refactor.md`
 - Move: `src/observability/stream_stats.rs` 到对应职责目录。
 
 **Interfaces:**

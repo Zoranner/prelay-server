@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust（`prelay-protocol`、`prelay-server` Axum/reqwest、`prelay-client` Tauri 2）、Nuxt 4 + Bun、`@stellar/ui`。
 
-**Spec:** `prelay-server/docs/superpowers/specs/2026-11-27-extension-policy-design.md`
+**Spec:** `prelay-server/docs/specs/2026-11-27-extension-policy-design.md`
 
 ## Global Constraints
 

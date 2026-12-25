@@ -6,7 +6,7 @@
 
 ## 依据
 
-- 设计依据：`prelay-server/docs/superpowers/specs/2026-12-22-shared-output-speed.md`。
+- 设计依据：`prelay-server/docs/specs/2026-12-22-shared-output-speed.md`。
 - 共享 DTO 位于 `prelay-protocol/src/providers.rs`，服务端和客户端的 `crates/protocol` 都是指向 `prelay-protocol` 的 Git submodule；当前两个父仓的协议指针都是 `ba4351cdd47d096380a7a39ebc9fd128c03d2ac0`。
 - 候选调用受上游超时约束，见 `prelay-server/src/inbound/v1/candidates/run.rs:94`；流式录制、结算和保活的顺序见 `prelay-server/src/inbound/v1/chat/candidate.rs:203`。
 - 额度守卫绑定响应体生命周期，见 `prelay-server/src/inbound/v1/candidates/lifecycle.rs:10`。

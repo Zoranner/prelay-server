@@ -3,6 +3,10 @@
 > 状态：设计稿。本文定义 Prelay 团队记忆的目标形态、服务端处理链路和客户端只读展示，不包含实现代码。
 >
 > 本文在现有 `memories` / `memory_sources` 存储基础上扩展。活动正文采集继续遵循 `2026-11-04-conversation-content-source-design.md`，活动文件索引继续遵循 `2026-10-22-activity-rollout-storage-design.md`。
+>
+> 2026-12-11 修订：移除没有可靠生产者的冲突、有效期、取代和 `display_status`；记忆只保留 `visibility`。
+>
+> 2026-12-23 修订：收敛只读模型契约：节点计数按类型定义，详情引用使用稳定 ID，关系边明确聚合规则，图谱分页绑定 `projection_version`。
 
 ## 背景
 
@@ -14,7 +18,7 @@ Prelay 按线程保存会话内容 JSONL，`activity_rollouts` 记录线程、�
 
 - 服务端自动记录会话、入队、抽取、归一化、入库和建索引。
 - 记忆以内容、实体和主题组织，不以项目元数据组织。
-- 客户端只读展示团队记忆：知识图谱、列表、详情。
+- 客户端只读展示团队记忆：知识图谱为主视图，右侧上下文面板展示总览、节点、相关记忆和记忆详情。
 - 不设审核、确认、驳回、合并或编辑流程。
 - 目标架构按长期形态设计；工作分解只表示依赖关系，不改变领域模型。
 
@@ -24,13 +28,15 @@ Prelay 按线程保存会话内容 JSONL，`activity_rollouts` 记录线程、�
 | --- | --- |
 | 共享范围 | 一个 Prelay 实例 = 一个公司团队；不引入 team/project 作用域，项目/团队只在被提及时作为实体 |
 | 会话归属 | 不要求 `project_key`；项目名出现时作为实体，不出现就没有项目节点 |
-| 审核 | 无人工审核；`visibility/conflict_state/validity` 三轴和阈值决定展示或隐藏 |
+| 审核 | 无人工审核；`visibility` 决定展示或隐藏；不建模冲突、有效期或取代状态 |
 | 功能开关 | `MEMORY_ENABLED=false` 为硬关闭：不入队、不抽取、不投影、不提供记忆读接口；已有数据保留 |
 | 生产链路 | 会话落盘 -> PostgreSQL 队列表 -> worker 抽取 -> 归一化 -> 入库/索引 |
 | 真相源 | PostgreSQL 是唯一真相源；全文、向量、图都是可重建索引 |
-| 检索 | 结构化过滤（状态三轴、类型、时间）+ 全文/trigram + pgvector + 图扩展 |
+| 检索 | 结构化过滤（可见性、类型、时间）+ 全文/trigram + pgvector + 图扩展 |
 | 向量检索 | pgvector 可选；启用时使用独立嵌入模型配置，关闭时降级为全文/trigram/时间/图检索 |
-| 客户端 | 一个“团队记忆”页面；图谱为主视图，列表为备选，详情只读 |
+| 客户端 | 一个“团队记忆”页面；图谱为主视图，右侧上下文默认总览，选中节点或记忆后切换详情；没有左栏列表 |
+| 图谱规模 | 服务端返回全部主题、实体和边；不设 80 节点语义上限，传输可分页、渲染可渐进 |
+| 读模型 | 总览、搜索、图谱和详情由服务端返回；引用使用稳定 ID；图关系边是断言关系的聚合投影 |
 | 实体类型 | 固定顶层词表，抽取模型只能从词表选择；主题自动聚类 |
 | 团队约定 | 会话抽取的 `convention` 只是团队约定/经验，不作为硬授权；注入时作为上下文 |
 | 抽取模型 | 独立的实例级模型配置，不复用应用侧身份、Provider 或 Endpoint；固定使用 OpenAI 兼容 Chat Completions |
@@ -43,6 +49,7 @@ Prelay 按线程保存会话内容 JSONL，`activity_rollouts` 记录线程、�
 - 不向客户端暴露原始会话正文、工具输出或内部任务状态。
 - 不把全文、向量或图数据库当作记忆真相源。
 - 不把自动抽取的 `convention` 当作授权、门禁或强制约束。
+- 不建模冲突、有效期或取代状态；旧事实和新事实作为独立记忆并存。
 - 不改变现有插件、规则包和技能安装体系。
 - 不建设完整审计系统；只保留记忆来源、抽取版本和任务状态。
 
@@ -53,10 +60,7 @@ Prelay 按线程保存会话内容 JSONL，`activity_rollouts` 记录线程、�
 | 团队记忆 | 从会话中自动抽取、供当前实例共享的长期知识 | 不使用“项目记忆”“知识库”指代本功能；知识库只指外部文档资料 |
 | 记忆类型 / `memory_kind` | `fact`、`decision`、`preference`、`convention`、`lesson`、`incident` | 文档中不裸写“类型” |
 | 实体类型 / `entity_type` | 固定 11 类加 `other` | 文档中不裸写“类型” |
-| 展示状态 / `display_status` | 读模型派生的 `active/suppressed/conflicted/expired` | 不作为存储权威；存储拆成可见性、冲突、有效性三轴 |
-| 可见性 / `visibility` | `active/suppressed`，自动判定是否具备展示资格 | 低置信度、证据不足、convention 条件不满足时置 `suppressed` |
-| 冲突状态 / `conflict_state` | `none/conflicted`，同一冲突键是否存在未裁决矛盾 | 冲突不是删除；双方保留 |
-| 有效性 / `validity` | `valid/expired`，是否在有效期内且未被取代 | 与可见性、冲突状态正交 |
+| 可见性 / `visibility` | `active/suppressed`，自动判定是否具备展示资格 | 来源证据为空或 convention 条件不满足时置 `suppressed` |
 | 来源 / source | `memory_sources` 中的一条来源记录 | 不是证据文本，也不是身份作用域 |
 | 证据 / evidence | 来源中的脱敏文本片段 | 不能替代原始会话正文 |
 | 来源位置 / source location | `thread_id`、`activity_id`、`seq_start`、`seq_end` | `visibility=active` 的记忆至少有一个完整来源位置 |
@@ -78,10 +82,9 @@ Prelay 按线程保存会话内容 JSONL，`activity_rollouts` 记录线程、�
 
 - 规范化陈述；
 - 类型；
-- 三个状态轴（可见性、冲突、有效性）；
+- 可见性状态；
 - 置信度；
 - 一个或多个来源；
-- 可选的有效期和取代关系。
 
 类型使用 `fact`、`decision`、`preference`、`convention`、`lesson`、`incident`。其中 `convention` 表示团队约定或经验，不是授权规则。
 
@@ -91,22 +94,19 @@ Prelay 按线程保存会话内容 JSONL，`activity_rollouts` 记录线程、�
 - `memories.first_observed_at` / `last_observed_at`：聚合来源的最早/最晚事实时间，用于列表排序和时间检索。
 - `memories.created_at`：抽取并写入记忆的时间。`recorded_at` 只作为解释性别名，不新增同义列。
 - `memories.updated_at`：最近一次写入或状态变化时间，不是新鲜度基准。
-- `valid_from` / `valid_until`：事实有效期，不等同于记录时间。
-- `superseded_by`：被哪条新记忆取代。
 
-时间检索和排序使用 `first_observed_at`、`last_observed_at` 或有效期字段；审计抽取批次使用 `created_at`。不能用 `created_at` 代替事实发生时间。
+时间检索和排序使用 `first_observed_at`、`last_observed_at`；审计抽取批次使用 `created_at`。不能用 `created_at` 代替事实发生时间。
 
 时间与年龄不变量：
 
 - 同一条记忆的 `first_observed_at` 和 `created_at` 不可变。
 - `last_observed_at` 只前进，不回退；只有出现新证据时更新。
-- 只修改置信度、冲突状态或可见性时，不更新 `last_observed_at`；`updated_at` 可以变化，但不参与新鲜度排序。
+- 只修改置信度或可见性时，不更新 `last_observed_at`；`updated_at` 可以变化，但不参与新鲜度排序。
 - 同一记忆再次被确认时，身份年龄继续累积，新鲜度从新的 `last_observed_at` 重新计算。
-- 内容变化产生新事实时，新建 memory；旧 memory 保留自己的时间和 `superseded_by`，新 memory 从新事实重新开始。
 - 精确合并复用同一 memory ID，只追加来源、推进 `last_observed_at`，不重置 `first_observed_at`。
 - 重建全文、向量或主题投影不改变任何记忆时间。
 
-保留策略：记忆和来源默认长期保留，不设 TTL；`active` 不按年龄自动过期。`suppressed`/`expired` 的清理是独立数据治理策略，不默认启用。来源的生命周期不得短于所属记忆，记忆删除时来源和关系证据级联删除。
+保留策略：记忆和来源默认长期保留，不设 TTL；`active` 不按年龄自动过期。`suppressed` 的清理是独立数据治理策略，不默认启用。来源的生命周期不得短于所属记忆，记忆删除时来源和关系证据级联删除。
 
 ### 实体
 
@@ -140,13 +140,17 @@ Prelay 按线程保存会话内容 JSONL，`activity_rollouts` 记录线程、�
 
 每条关系有独立 ID，属于一个 `memory_id`，并通过 `memory_relation_sources` 关联一个或多个同记忆来源。关系是存储事实，不是图视图里的边；无法归一的谓词不画边，或降级为 `related_to`。
 
+`memory_relations` 中的关系属于一条记忆，具有 `relation_id` 和来源证据；图谱中的 `relation` 边按规范化三元组聚合，不携带 `relation_id`，不能替代存储关系。
+
+`supersedes` 和 `conflicts_with` 只是实体之间的业务关系谓词，不改变记忆可见性，也不触发记忆状态迁移。
+
 ### 主题
 
 主题是实体和关系图的社区聚类，使用 Leiden/Louvain 等离线算法，属于派生投影，不是存储归属。主题标签由高频实体规范名和 `memory_search_documents.search_text` 关键词生成；同一条记忆可以属于多个主题。
 
 主题用于客户端总览和导航，不用于权限，也不作为检索硬过滤。
 
-主题 ID 只在当前 `projection_version` 内有效，不作为持久业务引用。主题到实体的边是 `graph_edge_kind=topic_contains`；实体之间的关系边是 `graph_edge_kind=relation`，二者必须由 API 和客户端区分。
+主题 ID 只在当前 `projection_version` 内有效，不作为持久业务引用，也不得按主题标签反查。任何返回 `TopicRef` 的读响应都必须同时携带其 `projection_version`。主题到实体的边是 `graph_edge_kind=topic_contains`；实体之间的关系边是 `graph_edge_kind=relation`，二者必须由 API 和客户端区分。
 
 后续若引入 Observation、摘要或“心智模型”，只能作为派生投影，不进入 `memories.kind`，不改变当前六类内容类型。
 
@@ -158,7 +162,7 @@ Prelay 按线程保存会话内容 JSONL，`activity_rollouts` 记录线程、�
   -> worker 领取
   -> 读取 JSONL 片段并脱敏
   -> 抽取记忆、实体、关系
-  -> 精确去重、语义聚类、冲突检测、实体归一化
+  -> 精确去重、实体归一化
   -> 写 memories / sources / entities / relations
   -> 入队全文、向量、主题投影任务
   -> 重建检索和主题派生结果
@@ -237,7 +241,7 @@ worker 读取 `activity_rollouts` 指向的 JSONL 片段，按以下步骤处理
 - 只保留文本、工具调用名称、工具参数和必要的工具结果摘要。
 - 图片、音频、文件和二进制内容只保留类型占位。
 - 通过独立的实例级抽取器配置直接调用上游，固定使用 OpenAI 兼容 Chat Completions，不复用任何身份、Provider 或 Endpoint。
-- 输出结构化 JSON：记忆、实体、关系、证据、置信度、有效期候选。
+- 输出结构化 JSON：记忆、实体、关系、证据和置信度。
 
 抽取提示词、模型和 schema 共同构成 `extractor_version`。版本变化时，旧任务可以按新版本重跑，结果按幂等键更新。
 
@@ -304,33 +308,19 @@ MEMORY_EMBEDDING_PROXY=
 候选记忆入库前执行：
 
 - 精确去重：按规范化类型和陈述生成 `normalized_key`。
-- 语义聚类：对相似陈述合并候选，保留全部来源。
 - 实体归一化：别名合并、类型投票、候选保留。
-- 冲突检测：同一 `conflict_key` 出现矛盾陈述时，双方都保留。
-- 有效期和取代关系：新事实可以取代旧事实，旧记录保留历史。
 
-不设置 `pending_review`。记忆状态拆成三个正交存储轴，`display_status` 只是读模型：
+不设置 `pending_review`。记忆只有一条可见性状态轴：
 
-| 轴 | 取值 | 判定 |
+| 状态 | 取值 | 判定 |
 | --- | --- | --- |
-| `visibility` | `active` / `suppressed` | 置信度、证据完整性、convention 条件是否满足展示资格 |
-| `conflict_state` | `none` / `conflicted` | 同一 `conflict_key` 是否存在未裁决矛盾 |
-| `validity` | `valid` / `expired` | 是否在有效期内且未被 `superseded_by` 取代 |
+| `visibility` | `active` / `suppressed` | 来源证据非空且 convention 条件满足展示资格 |
 
-`display_status` 派生规则：
+客户端只展示 `visibility=active` 的记忆。
 
-```text
-validity=expired      -> expired
-conflict_state=conflicted -> conflicted
-visibility=suppressed -> suppressed
-否则                  -> active
-```
+候选没有至少一个带完整来源位置的来源时不写入 `memories`。`visibility=active` 还必须满足：至少一个来源包含 `thread_id`、`activity_id`、`seq_start`、`seq_end`，且脱敏后的 `evidence` 非空；如果存在关系，每个关系至少有一个同记忆的 `memory_relation_sources`；实体提及必须通过 `source_id` 回溯到来源。`visibility=suppressed` 只用于来源证据为空或 convention 条件不满足的候选。
 
-客户端只展示 `display_status=active` 的记忆；`display_status` 不作为存储权威，不能反向覆盖三个存储轴。
-
-`visibility=active` 还必须满足：至少一个来源包含 `thread_id`、`activity_id`、`seq_start`、`seq_end`；关系至少有一个同记忆的 `memory_relation_sources`；实体提及必须通过 `source_id` 回溯到来源。只有摘要、没有来源位置的候选只能进入 `visibility=suppressed`。
-
-自动抽取的 `convention` 只有满足以下条件之一才进入 `visibility=active`：用户在会话中明确表达，或至少两个独立来源重复出现。独立来源按不同 `identity_id` 且不同 `activity_id` 计数；同一身份的重复陈述不构成多来源。即使进入 `active`，也只作为团队上下文，不作为硬授权或强制门禁。迁移已有 `pending_review` 数据时，按置信度和证据完整性回填三个轴，不保留人工审核状态。
+自动抽取的 `convention` 只有至少两个独立来源重复出现才进入 `visibility=active`。独立来源按不同 `identity_id` 且不同 `activity_id` 计数；同一身份的重复陈述不构成多来源。即使进入 `active`，也只作为团队上下文，不作为硬授权或强制门禁。迁移已有 `pending_review` 数据时，按证据完整性回填 `visibility`，不保留人工审核状态。
 
 ### 存储模型
 
@@ -338,24 +328,27 @@ visibility=suppressed -> suppressed
 
 | 表 | 职责 |
 | --- | --- |
-| `memories` | 记忆实体；保存 `kind`、`content`、`confidence`、`visibility`、`conflict_state`、`validity`、`first_observed_at`、`last_observed_at`、`valid_from`、`valid_until`、`superseded_by`、`extractor_version`；`created_at` 是记录时间，`updated_at` 是变更时间 |
+| `memories` | 记忆实体；保存 `kind`、`content`、`confidence`、`visibility`、`first_observed_at`、`last_observed_at`、`normalized_key`、`extractor_version`；`created_at` 是记录时间，`updated_at` 是变更时间 |
 | `memory_sources` | 记忆来源；稳定 `id`，增加 `thread_id`、`activity_id`、`seq_start`、`seq_end`；`identity_id` 只做来源归属，不是范围过滤 |
-| `memory_entities` | 实体身份、规范名称、固定类型、类型置信度；增加 `entity_status` 和 `merged_into_entity_id`；别名单独存储 |
+| `memory_entities` | 实体身份、规范名称、固定类型、`raw_type`、`type_confidence`、`type_votes_json`、`entity_status` 和 `merged_into_entity_id`；别名单独存储 |
 | `memory_entity_aliases` | 实体别名；`normalized_alias` 唯一，属于实体，可随实体合并迁移 |
 | `memory_entity_mentions` | 记忆与实体的提及关系；必须带 `source_id` |
-| `memory_relations` | 记忆断言的主体、谓词、客体、置信度、有效期和 `inferred`；关系身份不按来源复制 |
+| `memory_relations` | 记忆断言的主体、谓词、客体、置信度和 `inferred`；关系身份不按来源复制 |
 | `memory_relation_sources` | 关系与来源的多对多证据；同一关系可被多个同记忆来源断言 |
 | `memory_search_documents` | 全文检索投影，保存 `search_text` 和 `tokenizer_version`；可重建 |
 | `memory_embeddings` | 记忆向量；按 `embedding_model`、`embedding_version`、`dimension` 存储，保存输入 hash，可重建；未启用向量时不要求存在 |
-| `memory_topics` | 主题投影；主题 ID 只在 `projection_version` 内有效 |
-| `memory_entity_topics` | 主题与实体的派生归属；可重建 |
+| `memory_topics` | 主题投影；保存主题标签、`projection_version`、实体/记忆计数；主题 ID 只在当前 `projection_version` 内有效 |
+| `memory_entity_topics` | 主题与实体的派生归属；保存 `topic_id`、`entity_id`、`weight`（聚类成员权重，不作为图节点大小），可重建 |
 | `memory_ingest_jobs` | 会话抽取任务，属于过程 |
-| `memory_projection_jobs` | 全文、向量、主题投影的幂等任务，属于过程 |
-| `memory_context_traces` | 反哺历史，可选，不参与当前状态判断 |
+| `memory_projection_jobs` | 全文、向量、主题投影的幂等任务；保存 `projection_kind`、`target_key`、`projection_version`、`status`、`attempts`、`next_run_at`、`lease_until`、`last_error`，属于过程 |
 
 不新增 `scope` 或 `project_key` 字段。当前实例内的记忆统一按公司可见处理；敏感内容通过脱敏和 `visibility=suppressed` 控制。
 
 抽取器配置不落数据库，也不建立到身份、Provider 或 Endpoint 的外键；`memories.extractor_version` 只记录版本，不记录密钥或上游地址。
+
+`memories.normalized_key` 唯一；精确合并按它定位已有记忆。
+
+投影任务按 `(projection_kind, target_key, projection_version)` 幂等；重复投影只更新同一任务。
 
 来源唯一性：新来源按 `(memory_id, identity_id, activity_id, seq_start, seq_end, evidence_hash)` 去重；旧数据缺少 `activity_id`/`seq_*` 时按原 `(memory_id, identity_id, evidence_hash, observed_at)` 兼容，迁移后新来源必须带完整来源位置。
 
@@ -368,16 +361,15 @@ visibility=suppressed -> suppressed
 | 操作 | 主作用层级 | 前置 | 效果 | 不变量 | 回退 |
 | --- | --- | --- | --- | --- | --- |
 | 入队抽取 | 过程 | turn 已终态且 rollout 可读 | 创建 `memory_ingest_jobs` | 不修改记忆核心对象 | 重试或删除任务 |
-| 写入抽取结果 | 过程 | job 处于 processing 且租约有效 | 事务内 upsert memory/source/entity/mention/relation，并入队投影任务 | memory/source/entity ID 稳定；不删除已有事实；重复执行幂等 | job 重试，未提交事务回滚 |
-| 精确合并 | 单个记忆 | 同 `normalized_key` | 追加来源，更新 `last_observed_at` 和置信度 | 记忆 ID、`content`、`first_observed_at` 不变；来源只追加 | 幂等重试，重复来源不重复写入 |
-| 冲突/取代 | 单个记忆 | 同 `conflict_key` 或明确 `supersedes` | 设置 `conflict_state`、`validity`、`superseded_by` | 冲突双方都保留；旧记忆时间不变；新记忆独立；不物理删除 | 只恢复状态轴，不改事实内容 |
+| 写入抽取结果 | 过程 | job 处于 processing 且租约有效 | 事务内 upsert memory/source/entity/mention/relation，按证据和来源规则计算 `visibility`，并入队投影任务 | memory/source/entity ID 稳定；不删除已有事实；重复执行幂等 | job 重试，未提交事务回滚 |
+| 精确合并 | 单个记忆 | 同 `normalized_key` | 追加来源，更新 `last_observed_at`、置信度和 `visibility` | 记忆 ID、`content`、`first_observed_at` 不变；来源只追加 | 幂等重试，重复来源不重复写入 |
 | 实体合并 | 单个实体 | 别名/规范名匹配 | 设置 `merged_into_entity_id`，提及和关系重指向 canonical entity，按关系唯一键合并 `memory_relation_sources` | 原实体行保留；不删除历史引用 | 通过 canonical entity 反查原实体 |
 | 重建投影 | 派生结果 | projection 版本变化或索引损坏 | 重建 search/embedding/topic 投影 | 不修改 memory/source/entity/relation 事实 | 丢弃派生数据后重新生成 |
 | 读取视图 | 视图 | 设备凭据有效 | 返回 overview/search/detail/graph | 不产生写入 | 无 |
 
-来源归属不变量：`memory_entity_mentions.source_id` 和 `memory_relation_sources.source_id` 必须属于同一个 `memory_id`；实体合并只能改变实体引用，不能把来源迁移到另一条记忆。
+来源归属不变量：`memory_entity_mentions.source_id` 和 `memory_relation_sources.source_id` 必须属于同一个 `memory_id`；关系的 subject/object 必须在该记忆的 `memory_entity_mentions` 中存在；实体合并只能改变实体引用，不能把来源迁移到另一条记忆。
 
-### 任务、视图、派生与历史
+### 任务、视图与派生
 
 | 名称 | 类别 | 来源层级 | 说明 |
 | --- | --- | --- | --- |
@@ -387,7 +379,6 @@ visibility=suppressed -> suppressed
 | `memory_search_documents` | 派生结果 | 派生结果 | 可由记忆和实体重建 |
 | `memory_embeddings` | 派生结果 | 派生结果 | 可由记忆和嵌入模型重建 |
 | `memory_topics` / `memory_entity_topics` | 派生结果 | 派生结果 | 可由实体关系图重建 |
-| `memory_context_traces` | 历史 | 过程 | 记录反哺使用历史，可选，不参与当前状态判断 |
 
 ### 索引与检索
 
@@ -396,25 +387,25 @@ PostgreSQL 是唯一真相源。全文、向量和图索引都可以从 SQL 重�
 - 全文：`memory_search_documents.search_text` 配合 `tsvector`，再用 `pg_trgm` 处理名称、错误码和子串；`tokenizer_version` 变化时重建。
 - 向量：`pgvector`，按 `embedding_model`、`dimension`、`embedding_version` 存储；仅 `MEMORY_VECTOR_ENABLED=true` 时参与召回。
 - 图：`memory_entities`、`memory_relations` 加递归 CTE，支持 1 到 2 跳扩展。
-- 时间：基于 `first_observed_at`、`last_observed_at`、`valid_from`、`valid_until` 的 SQL 过滤和排序，作为独立召回信号参与 RRF。
+- 时间：基于 `first_observed_at`、`last_observed_at` 的 SQL 过滤和排序，作为独立召回信号参与 RRF。
 
 检索顺序：
 
 ```text
-结构化过滤（visibility、conflict_state、validity、memory_kind、时间）
+结构化过滤（visibility、memory_kind、时间）
   -> 全文/trigram 召回
   -> 向量召回
   -> RRF 合并
   -> 图扩展
-  -> 回 SQL 校验状态轴、来源和证据
+  -> 回 SQL 校验可见性、来源和证据
   -> 按置信度、时效、来源数重排
 ```
 
 `MEMORY_VECTOR_ENABLED=false` 时跳过向量召回，RRF 只使用全文、trigram 和时间信号。
 
-规则和约定优先走结构化过滤，不依赖向量相似度。所有索引命中都必须回 SQL 重新读取状态轴、来源和证据，不能直接信任索引里的旧副本。检索只返回 `display_status=active` 的结果。
+规则和约定优先走结构化过滤，不依赖向量相似度。所有索引命中都必须回 SQL 重新读取可见性、来源和证据，不能直接信任索引里的旧副本。检索只返回 `visibility=active` 的结果。
 
-时间过滤默认排除 `validity=expired`，按有效期判断是否可展示；时间排序使用 `last_observed_at`，不使用 `created_at` 代替事实发生时间。图扩展后的结果仍要回读当前有效期和来源证据。
+时间排序使用 `last_observed_at`，不使用 `created_at` 代替事实发生时间。图扩展后的结果仍要回读可见性和来源证据。
 
 图扩展必须保留边类型：`topic_contains` 只用于主题总览，业务关系只走 `relation`。两者不能混成同一组谓词。
 
@@ -424,16 +415,227 @@ PostgreSQL 是唯一真相源。全文、向量和图索引都可以从 SQL 重�
 
 ### 读接口
 
-客户端只使用以下读接口，具体路径可按现有路由风格调整，语义固定：
+客户端只使用以下只读接口，路径沿用现有 `/api/*` 风格，语义固定：
 
-- `GET /api/memory/overview`：主题总览和统计。
-- `GET /api/memory/search?q=&memory_kind=&topic=`：搜索和筛选。
-- `GET /api/memory/{id}`：单条记忆、来源和关联实体。
-- `GET /api/memory/graph?entity_id=&depth=1`：当前子图。
+- `GET /api/memory/overview`：返回 active 记忆和当前图谱的统计及版本。
+- `GET /api/memory/search`：按文本、记忆类型、实体、主题和时间读取 active 记忆；搜索浮层和节点相关记忆列表共用此接口。
+- `GET /api/memory/memories/{memory_id}`：返回单条 active 记忆、来源、实体、关系和主题。
+- `GET /api/memory/graph`：返回图谱分页读模型。
 
-`/api/memory/graph` 的节点必须有 `node_kind=topic|entity`；边必须有 `edge_kind=topic_contains|relation`，客户端不能把主题包含边渲染成业务关系。
+没有 POST、PATCH、DELETE 路由。客户端不自行遍历全部记忆计算总览、节点计数或关系聚合。
 
-没有 POST、PATCH、DELETE 路由。
+#### 通用引用与详情
+
+业务对象引用使用稳定 ID，名称只用于展示，不能用于反查：
+
+```text
+EntityRef {
+  entity_id
+  label
+  entity_type
+}
+
+TopicRef {
+  topic_id
+  label
+}
+
+MemorySourceView {
+  source_id
+  thread_id?
+  activity_id?
+  seq_start?
+  seq_end?
+  observed_at
+  evidence
+}
+
+MemoryRelationView {
+  relation_id
+  subject: EntityRef
+  predicate
+  object: EntityRef
+  confidence
+  inferred
+  source_ids
+}
+
+MemorySummary {
+  memory_id
+  content
+  memory_kind
+  confidence
+  visibility
+  first_observed_at
+  last_observed_at
+  source_count
+  entities: EntityRef[]
+  topics: TopicRef[]
+}
+```
+
+- `EntityRef.entity_id` 是持久实体 ID；实体合并后返回 canonical entity ID。
+- `TopicRef.topic_id` 只在该响应的 `projection_version` 内有效，不能跨版本保存，也不能按 `label` 反查节点。
+- 可见记忆至少有一个来源带完整位置和非空 `evidence`；历史来源缺失位置的字段省略，不伪造值。`MemorySummary.source_count` 等于该记忆 `MemoryDetail.sources` 的条数。
+- `MemoryRelationView.source_ids` 引用同一记忆详情 `sources` 中的 `source_id`；active 关系至少有一个同记忆来源。
+- `MemorySummary` 是搜索、节点相关记忆和最近记忆的统一摘要，不包含来源明细；实体和主题使用稳定引用，不返回待反查的名称数组。
+
+`MemoryDetail` 在 `MemorySummary` 字段之外增加：
+
+```text
+ontology_version
+projection_version
+relations: MemoryRelationView[]
+sources: MemorySourceView[]
+```
+
+任何包含 `TopicRef` 的响应都必须携带其 `projection_version`；客户端不得把不同 `projection_version` 的主题引用合并到同一视图。图谱节点本身已经是节点详情数据源，不另设第二套节点 DTO；选中节点后的相关记忆通过搜索接口读取。
+
+#### 总览与搜索
+
+```text
+MemoryOverviewResponse {
+  ontology_version
+  projection_version
+  memory_count
+  entity_count
+  topic_count
+  memory_kind_counts
+  visual_group_counts
+  other_entity_count
+}
+```
+
+- 所有计数只覆盖 `visibility=active` 的可见数据。`entity_count` 和 `topic_count` 按当前图谱中可到达的实体与主题计数。
+- `visual_group_counts` 只包含组织、系统、知识、事件四个视觉分组；`entity_type=other` 单独计入 `other_entity_count`，不进入四个分组。
+- 总览不内嵌完整主题列表和最近记忆。主题列表复用已加载图谱的主题节点；最近记忆由搜索接口按 `last_observed_at` 倒序读取。
+
+```text
+MemorySearchQuery {
+  q?
+  memory_kind?
+  entity_id?
+  topic_id?
+  projection_version?
+  observed_from?
+  observed_to?
+  cursor?
+  limit?
+}
+
+MemorySearchResponse {
+  ontology_version
+  projection_version
+  items: MemorySummary[]
+  next_cursor?
+}
+```
+
+- 搜索只返回 `visibility=active` 的记忆。请求带 `q` 时按相关度排序；只带结构化过滤时按 `last_observed_at` 倒序、`memory_id` 倒序。
+- `entity_id` 使用稳定实体 ID。`topic_id` 必须与 `projection_version` 一起使用；缺少版本返回 `validation_failed`。请求显式携带 `projection_version` 时，服务端必须校验其等于当前版本；不匹配返回稳定的 `memory_projection_changed`。
+- 搜索响应始终回传当前 `projection_version`，使 `MemorySummary.topics` 中的 `TopicRef` 有明确版本；请求使用 `topic_id` 时必须与该版本一致。
+- `limit` 有服务端上限；`cursor` 绑定同一组查询条件和 `projection_version`，版本变化返回 `memory_projection_changed`。客户端不得把 `topic_id` 或搜索结果当作跨投影版本的持久引用。
+- 节点相关记忆列表使用同一接口：实体按 `entity_id` 查询，主题按 `topic_id + projection_version` 查询。
+
+#### 图谱
+
+`/api/memory/graph` 的 `scope` 固定为：
+
+- `all`：返回全部主题节点、实体节点、`topic_contains` 边和 `relation` 边；这是客户端默认图谱。
+- `topic`：`root_id` 是主题 ID，必须同时提供 `projection_version`；返回该主题节点、其包含的实体节点、对应 `topic_contains` 边，以及两个端点都在这些实体内的关系边。
+- `entity`：`root_id` 是实体 ID，`depth` 必须为 1 或 2；返回根实体、关系可达的实体节点和端点都在结果集内的关系边，不返回主题节点。
+
+```text
+MemoryGraphQuery {
+  scope
+  root_id?
+  projection_version?
+  depth?
+  cursor?
+  limit?
+}
+
+MemoryGraphResponse {
+  ontology_version
+  projection_version
+  nodes
+  edges
+  node_count
+  edge_count
+  next_cursor?
+}
+```
+
+- `node_count` 和 `edge_count` 是当前 `scope` 在返回 `projection_version` 下的去重总数，不随分页变化；`nodes` 和 `edges` 只包含当前页。
+- 图谱中的节点、边和计数只由 `visibility=active` 的记忆及当前投影产生；`suppressed` 不参与节点计数、关系聚合或主题包含。
+- `limit` 和 `cursor` 只表示传输分页，不截断语义数据。`scope=all` 时客户端连续读取直到没有 `next_cursor`，不得丢弃节点。
+- 边端点可以出现在另一页；客户端按节点 ID 和边 ID 合并完整结果，不得因端点暂未加载而丢弃边。
+- `scope=topic` 缺少 `projection_version` 返回 `validation_failed`，版本不匹配返回 `memory_projection_changed`；`scope=entity` 的实体 ID 是持久 ID，不要求主题版本。
+- `root_id` 与 `scope` 不匹配、`scope=entity` 缺少或超出 `depth`、`scope=all` 携带 `root_id` 或 `depth` 时返回 `validation_failed`。
+- 版本匹配但 `root_id` 不在当前 active 可见图谱中时返回 `not_found`，不返回空子图冒充存在。
+- `cursor` 是绑定查询条件和 `projection_version` 的不透明值。查询条件变化或游标格式错误返回 `validation_failed`；投影版本变化返回 `memory_projection_changed`。
+- `projection_version` 是可比较的不透明版本串，不要求客户端解析。主题或图谱投影重建，或 `ontology_version` 变化时，必须产生新的 `projection_version`。
+- 空图也返回有效的 `projection_version` 和空集合，不使用 `null`；投影只有在完整发布后才切换版本，读接口不能看到半成品。
+- 版本变化后，客户端丢弃未完成的分页和已加载图谱，清空主题选中态，从第一页重新加载。实体和记忆引用可按稳定 ID 保留，但必须重新确认当前图谱节点或记忆详情中仍存在该 ID；不存在时回到总览。
+- 图谱节点按类型定义，不使用通用 `weight`：
+
+```text
+TopicNode {
+  id
+  label
+  node_kind = topic
+  entity_count
+}
+
+EntityNode {
+  id
+  label
+  node_kind = entity
+  entity_type
+  visual_group?
+  memory_count
+}
+
+TopicContainsEdge {
+  id
+  source
+  target
+  edge_kind = topic_contains
+}
+
+RelationEdge {
+  id
+  source
+  target
+  edge_kind = relation
+  predicate
+  memory_count
+  confidence
+  inferred
+}
+```
+
+- 主题节点的 `entity_count` 是当前 active 图谱中该主题包含的 canonical 实体数；实体节点的 `memory_count` 是提及该实体的 distinct active 记忆数。节点大小只按对应明确字段映射，并在图例说明单位。
+- 实体节点 `id` 等于持久 `entity_id`，主题节点 `id` 等于当前投影内的 `topic_id`。边 `id` 是当前 `projection_version` 内唯一的不透明值，客户端不自行拼接或跨版本复用 ID。
+- `TopicNode` 和 `TopicContainsEdge` 的主题 ID 都只在当前 `projection_version` 内有效。
+- `EntityNode.visual_group` 只取组织、系统、知识、事件。`entity_type=other` 不设置 `visual_group`，客户端按未分组样式显示。
+- `topic_contains` 是主题投影边，不携带关系谓词、置信度、推断标记或记忆计数。`relation` 边只连接实体节点。
+- 图 `relation` 边按规范化三元组 `(source, predicate, target)` 聚合，不是 `memory_relations` 的 ID。`conflicts_with`、`related_to` 等对称谓词在聚合前统一端点顺序；留意具体关系语义时回读记忆详情中的 `MemoryRelationView`。
+- 关系边的 `memory_count` 是支撑该投影边的 distinct active 记忆数；`confidence` 取支撑证据的最高置信度，表示证据强度，不作为真值概率；`inferred=true` 只在所有支撑都没有 `inferred=false` 的直接断言时成立。系统推导边只进入投影，不能覆盖或冒充直接断言。
+- 图关系边不返回 `relation_id` 或无界来源数组；来源、逐关系证据和 `source_ids` 通过相关记忆详情读取。
+
+`memory_projection_changed` 是新增稳定错误码。实现时先修改 `prelay-protocol`，再由服务端和客户端消费，不允许用 `not_found` 或自由文本冒充版本失效。
+
+### 智能体查询契约
+
+智能体不直接写 SQL，也不直接遍历全图；通过服务端提供的类型化记忆查询工具读取：
+
+- `search_memories`：按查询文本、记忆类型、实体 ID、主题 ID + `projection_version` 和时间范围检索；返回 `MemorySummary` 和脱敏证据片段。
+- `get_entity`：按 `entity_id` 精确读取，或按查询文本返回候选实体；输出 `EntityRef`、类型、别名和所属 `TopicRef`。
+- `get_relations`：按 `entity_id`、谓词、方向和深度查询关系；深度最多 2 跳，返回带 `relation_id`、`source_ids` 和证据的关系断言。
+- `get_memory`：按 `memory_id` 返回 `MemoryDetail`。
+
+所有工具复用上述 `EntityRef`、`TopicRef`、`MemorySummary`、`MemorySourceView` 和 `MemoryRelationView`，不另造平行类型。结果只包含 `visibility=active` 的记忆，并带 `ontology_version`；包含 `TopicRef` 的结果同时带其 `projection_version`。查询工具必须限制深度、数量和超时，不允许无界遍历。名称只用于候选搜索和展示，精确读取、关系跳转和主题过滤都使用 ID。
 
 ## 客户端展示
 
@@ -444,70 +646,91 @@ PostgreSQL 是唯一真相源。全文、向量和图索引都可以从 SQL 重�
 客户端根据引导状态 `memory_enabled` 决定是否渲染该入口；为 `false` 时不渲染，也不发起记忆读请求。该字段随现有身份引导响应下发；若纳入 `prelay-protocol` 管理 DTO，先修改协议仓，再更新两个父仓。
 
 ```text
-[搜索...] [记忆类型▾] [主题▾] [图谱|列表] [刷新]
+[搜索...] [记忆类型▾] [主题▾] [刷新]
 
 ┌──────────────────────────────┬──────────────┐
-│         知识图谱              │ 选中节点详情  │
-│  组织 / 系统 / 知识 / 事件     │ 说明、来源    │
-│  点击展开 1 跳，右侧更新       │ 关联实体      │
+│         知识图谱              │ 右侧上下文    │
+│  主题 / 实体；全部节点展示     │ 总览/节点/记忆│
+│  点击节点更新右侧             │              │
 └──────────────────────────────┴──────────────┘
 ```
+
+- 页面只保留图谱和右侧上下文两栏；没有常驻左栏记忆列表。
+- 搜索在顶部；结果以临时浮层或抽屉显示，选中后关闭。
+- 默认不选中节点，右侧显示团队记忆总览。
+- 点击图谱空白回到总览；选中节点显示节点详情；点击相关记忆进入记忆详情，并可返回节点详情。
 
 页面没有新增、编辑、通过、驳回、合并、确认等写操作。客户端只调用读接口。
 
 ### 图谱
 
-默认展示按主题社区聚合的总览，不按项目聚合：
+默认展示全部主题和实体，主题社区只做聚类、标签和视觉分组：
 
-- 顶层节点是主题社区，标签由高频实体和词生成。
-- 点击主题展开 1 跳；再点实体展开下一跳；面包屑返回。
-- 默认最多 50 到 80 个节点；超过时聚合或提示缩小范围。
-- 服务端返回当前子图，前端不加载全量图。
+- 默认请求 `scope=all`；不设置 80 节点语义上限。
+- 服务端通过 `limit`/`cursor` 传输，客户端渐进加载直到没有下一页；不得丢弃节点。
+- 点击主题或实体只更新右侧，不弹确认框；点击空白回到总览。
+- `projection_version` 变化时丢弃未完成分页、清空主题选择并从第一页重新加载；实体或记忆选中态只能按稳定 ID 重新确认，ID 不存在时回到总览。
 - 主题节点使用主题样式；实体节点按 4 个视觉分组着色：组织、系统、知识、事件，具体类型用图标和详情区分。
-- 关系边使用固定谓词；低置信度或推断关系用虚线，冲突关系用红色虚线；主题包含边单独标记为 `topic_contains`，不套用关系谓词。
+- 实体节点使用 `memory_count` 映射大小，主题节点使用 `entity_count` 映射大小，并显示对应图例；不使用含义混合的通用 `weight`。
+- `other` 不设置视觉分组，使用未分组样式，不并入知识组。
+- 关系边使用固定谓词；`inferred=true` 的边使用虚线，`conflicts_with` 关系使用红色虚线；`confidence` 以数值展示，客户端不自行设阈值改变线型。主题包含边单独标记为 `topic_contains`，不套用关系谓词。
 - 边标签在悬停或选中时显示，平时不堆字。
-- 点击节点只更新详情，不弹确认框。
+- 大图通过渐进渲染、标签分级和视口裁剪保持交互；性能不足时提示，不在数据层截断节点。
 
-### 列表与详情
+### 右侧上下文
 
-列表列：陈述、记忆类型、主题、可信度、更新时间。没有项目列。
+没有选中节点时显示总览：
 
-点击行打开右侧详情，展示：
+- 记忆数、实体数、主题数、记忆类型分布和实体视觉分组分布来自 `overview`；
+- 主题列表复用当前图谱主题节点；
+- 最近记忆由搜索接口按 `last_observed_at` 返回；
+- 操作提示“点击图中主题或实体查看详情”。
+
+选中主题或实体时显示节点详情：
+
+- 节点名称、主题/实体区分、实体类型和视觉分组；
+- 主题显示 `entity_count`，实体显示 `memory_count`，计数直接使用当前图谱节点，不在客户端重新统计；
+- 相关记忆通过搜索接口读取：实体按 `entity_id`，主题按 `topic_id + projection_version`。
+
+点击相关记忆后显示记忆详情，展示：
 
 - 陈述和类型；
 - 所属主题；
 - 可信度；
 - 来源会话和时间；
 - 关联实体；
-- “以此为中心”和“查看来源信息”两个只读动作。
+- 关系谓词；
+- 关系对应的来源引用；
+- 返回节点详情的只读动作。
+
+搜索结果选中后先读取 `MemoryDetail`，再在右侧显示记忆详情；详情中的 `EntityRef` 可按 `entity_id` 在当前图谱定位节点，不按名称匹配。
 
 ### 状态与边界
 
-- 只展示 `display_status=active` 的记忆；`conflicted`、`suppressed`、`expired` 不进主图。
+- 只展示 `visibility=active` 的记忆；`suppressed` 不进主图。
 - 总开关关闭后，已打开的页面收到 `not_found` 时显示“团队记忆未启用”，不伪造空态。
-- 图谱加载失败时，列表视图仍可用。
+- 图谱加载失败时显示错误和重试，不退回第二套列表。
 - 空态显示“还没有可展示的团队记忆”，不引导审核。
 - 无结果时显示“没有匹配的记忆”，提供清除筛选。
-- 节点过多时显示聚合结果，不一次渲染全图。
+- 节点过多时使用渐进渲染和视口裁剪，不截断数据；必要时提示性能状态。
 - 无权限或来源不可见时显示“部分内容不可见”，不伪造节点。
 
 ### 技术选择
 
 客户端现有技术栈为 Nuxt 4、Vue、Tauri 2、`@stellar/ui` 和 ECharts。`@stellar/ui` 没有图组件，ECharts 当前只注册了柱状图和折线图。
 
-- 完整关系图使用 Cytoscape.js 作为业务侧图组件，支持社区聚合、布局、展开和选中。
+- 知识图谱使用 Sigma.js + Graphology 作为业务侧图组件，支持全量节点、布局、缩放、拖拽和选中。
 - ECharts 继续用于统计图表，不用 ECharts graph 承担完整知识图谱交互。
 - 如果后续多个产品共用图谱能力，再向 `@stellar/ui` 提图组件契约；不要先在业务侧用 SVG/Canvas 自绘冒充组件库能力。
-- 复用现有 `PanelSection`、`Table`、`RadioGroup`、`Tag`、`Badge` 和主题 token。
+- 复用现有 `PanelSection`、`SearchInput`、`Tag`、`Button`、`List`、`ListItem`、`EmptyState` 和主题 token。
 
 ## 自动反哺
 
 反哺是同一知识核心的服务端消费端，不要求客户端参与确认：
 
-- 根据用户消息和抽取出的实体，检索 `display_status=active` 的记忆。
+- 根据用户消息和抽取出的实体，检索 `visibility=active` 的记忆。
 - 选择和排序时使用实体重叠、向量相似度、置信度、时效和来源数。
 - 约定和决策作为团队上下文注入，不作为硬指令。
-- 记录 `memory_context_traces`，活动详情可以只读显示“本次参考了 N 条团队记忆”。
 - 没有审核、确认或人工选择步骤。
 
 如果当前只做展示，反哺可以暂不启用；数据模型和读接口仍按同一形态保留。
@@ -519,7 +742,7 @@ PostgreSQL 是唯一真相源。全文、向量和图索引都可以从 SQL 重�
 - 不展示原始会话正文，只展示记忆陈述、脱敏证据和来源位置。
 - 一个实例内的记忆默认公司可见；敏感内容通过自动抑制和脱敏控制。
 - 原始会话按现有活动保留策略管理；记忆和来源按长期数据管理。
-- 删除或过期记忆时，同时删除对应的全文、向量和图索引；索引可重建。
+- 删除或抑制记忆时，同时删除对应的全文、向量和图索引；索引可重建。
 - 使用外部模型抽取时，遵守公司数据出境和供应商审批要求；不允许时使用内部模型。
 
 ## 实施规划
@@ -528,12 +751,12 @@ PostgreSQL 是唯一真相源。全文、向量和图索引都可以从 SQL 重�
 
 | 工作流 | 内容 | 依赖 | 完成标准 |
 | --- | --- | --- | --- |
-| 数据模型 | 扩展 `memories`、`memory_sources`；增加首末观察时间、状态三轴、有效期和来源位置；新增实体、别名、关系、关系来源、检索投影、主题投影、任务表；完成迁移 | 无 | 空库初始化和已有库迁移均可重复执行，时间语义、状态轴和来源位置字段齐全 |
+| 数据模型 | 扩展 `memories`、`memory_sources`；增加首末观察时间、可见性和来源位置；新增实体、别名、关系、关系来源、检索投影、主题投影、任务表；完成迁移 | 无 | 空库初始化和已有库迁移均可重复执行，时间语义、可见性和来源位置字段齐全 |
 | 队列与 worker | PostgreSQL 任务表、领取、租约、重试、线程顺序、幂等；独立抽取器配置与启动校验 | 数据模型 | 重复任务只产生一份记忆和来源；失败可恢复；抽取器与应用侧 Provider/Endpoint 隔离 |
-| 抽取与归一化 | 读取 JSONL、脱敏、结构化抽取、实体归一、冲突检测、状态三轴；`visibility=active` 必须有来源位置 | 队列 | 抽样会话能产出带证据和来源位置的记忆、实体和关系；抽取调用不依赖应用侧 Provider/Endpoint |
+| 抽取与归一化 | 读取 JSONL、脱敏、结构化抽取、实体归一、可见性判定；`visibility=active` 必须有来源位置 | 队列 | 抽样会话能产出带证据和来源位置的记忆、实体和关系；抽取调用不依赖应用侧 Provider/Endpoint |
 | 索引与检索 | 全文、pgvector、时间过滤、图查询、RRF、SQL 回读 | 抽取 | 四类查询可用；索引删除后可重建 |
-| 读接口 | 图谱总览、子图、搜索、详情；只读鉴权 | 索引 | 客户端不需要任何写接口 |
-| 客户端 | 团队记忆导航、图谱、列表、详情、状态与边界 | 读接口 | 页面无审核和编辑入口 |
+| 读接口 | 图谱全量/主题/实体范围、搜索、总览、详情、稳定 ID 引用和版本化游标；只读鉴权 | 索引 | 客户端不需要任何写接口，不自行聚合总览或按名称反查 ID |
+| 客户端 | 团队记忆导航、图谱、右侧总览/节点/记忆详情、搜索浮层、状态与边界 | 读接口 | 页面无审核和编辑入口，使用服务端读模型 |
 | 评估与验收 | 真实会话抽样、查询集、时间语义、来源位置、延迟、成本、图谱可读性 | 全链路 | 形成可复现的验收记录 |
 
 ## 验收标准
@@ -546,13 +769,12 @@ PostgreSQL 是唯一真相源。全文、向量和图索引都可以从 SQL 重�
 - `MEMORY_ENABLED=false` 与 `MEMORY_VECTOR_ENABLED=true` 同时配置时，服务拒绝启动。
 - 关闭再启用不删除记忆数据；重新启用只处理新 turn，不自动恢复已取消任务或回填关闭期间历史。
 - 抽取结果包含脱敏证据、实体和关系；没有证据的候选不进入 `visibility=active`。
-- `display_status=active` 的记忆至少有一个带 `thread_id`、`activity_id`、`seq_start`、`seq_end` 的来源；实体提及通过 `source_id`、关系通过 `memory_relation_sources` 回溯到来源。
-- `display_status` 由 `visibility`、`conflict_state`、`validity` 正确派生，且不能被读接口反向写回。
-- `conflicted`、`suppressed`、`expired` 不出现在客户端主图。
-- 全文、向量、时间、图查询都能回 SQL 校验状态轴、来源和证据。
-- `first_observed_at`、`last_observed_at`、`valid_from`、`valid_until` 与 `created_at` 语义分离；时间过滤和排序使用正确字段。
+- `visibility=active` 的记忆至少有一个带 `thread_id`、`activity_id`、`seq_start`、`seq_end` 的来源；实体提及通过 `source_id` 回溯，存在的关系通过 `memory_relation_sources` 回溯到来源。
+- `suppressed` 不出现在客户端主图。
+- 全文、向量、时间、图查询都能回 SQL 校验可见性、来源和证据。
+- `first_observed_at`、`last_observed_at` 与 `created_at` 语义分离；时间过滤和排序使用正确字段。
 - 同一记忆再次确认时 `first_observed_at` 不变、`last_observed_at` 前进；只改状态或置信度时 `last_observed_at` 不变。
-- 被取代时新建 memory，旧 memory 保留自己的时间和 `superseded_by`；`updated_at` 不作为新鲜度基准。
+- `updated_at` 不作为新鲜度基准。
 - 删除或修改应用侧 Provider、Endpoint、身份或共享规则，不改变记忆抽取结果；删除或更换抽取器不影响 `/v1` 调用。
 - 抽取器 API Key 不出现在数据库、管理 API 响应、客户端状态和日志；`MEMORY_ENABLED=false` 时不启动 worker。
 - `MEMORY_ENABLED=true` 且抽取器配置缺失或非法时，服务拒绝启动。
@@ -561,9 +783,24 @@ PostgreSQL 是唯一真相源。全文、向量和图索引都可以从 SQL 重�
 - `MEMORY_VECTOR_ENABLED=true` 时嵌入配置缺失或非法拒绝启动；返回维度不一致的任务失败，不写入错误维度向量。
 - 嵌入器 API Key 不出现在数据库、管理 API 响应、客户端状态和日志；嵌入器与应用侧 Provider/Endpoint 隔离。
 - 主题投影和检索投影重建不改变记忆、来源、实体和关系事实；主题 ID 不作为持久业务引用。
+- 读模型中的实体、主题、来源和关系引用使用稳定 ID；展示名称不用于反查身份。
+- 搜索摘要通过 `EntityRef` 和 `TopicRef` 返回关联对象；详情通过 `MemorySourceView` 和 `MemoryRelationView` 返回来源与关系，不返回靠名称反查的字符串数组。
+- 包含 `TopicRef` 的响应携带其 `projection_version`；主题筛选缺少版本返回 `validation_failed`，版本不匹配返回 `memory_projection_changed`。
+- 总览只统计 `visibility=active` 的可达数据；`visual_group_counts` 只含组织、系统、知识、事件，`other` 单独计入 `other_entity_count`。
+- 图谱节点不使用通用 `weight`：主题节点提供 `entity_count`，实体节点提供 `memory_count`；`other` 实体不设 `visual_group`。
+- 图谱 `topic_contains` 与 `relation` 边分别建模；关系边按规范化三元组聚合，带 `memory_count`、聚合后的 `confidence` 和 `inferred`，不返回 `relation_id`。
+- 对称关系谓词在图谱聚合前统一端点顺序；记忆详情中的 `MemoryRelationView` 保留关系身份、方向语义和来源引用。
+- 图谱 `node_count`、`edge_count` 是当前 scope 和版本下的去重总数，不随分页变化；跨版本游标不会静默续页。
+- `scope=all|topic|entity` 的节点和边集合符合各自范围定义；`entity` 范围不混入主题节点，`topic` 范围不引入范围外实体，非法或多余参数返回 `validation_failed`。
 - 客户端只有读操作；没有审核、确认、编辑或删除入口。
-- 客户端不显示项目列，不要求项目筛选。
-- 图谱默认不超过 80 个节点，支持主题聚合和逐层展开。
+- 客户端不展示项目字段，不要求项目筛选。
+- 图谱使用 `scope=all` 展示服务端返回的全部主题、实体和边；不设置 80 节点语义上限。
+- `limit`/`cursor` 只做传输分页；客户端必须加载全部页面，不得丢弃节点。
+- 页面没有常驻左栏；默认右侧显示总览，选中节点显示节点详情，点击相关记忆进入记忆详情。
+- 图谱使用 Sigma.js + Graphology；客户端不退回第二套列表视图。
+- 图谱响应带 `projection_version`；版本变化后客户端丢弃未完成分页、清空主题选择并重新加载，实体和记忆选中态只能按稳定 ID 重新确认。
+- 客户端的总览统计、节点计数、搜索和相关记忆均使用服务端读接口，不从本地全量记忆计算，不按展示名称匹配节点。
+- 图关系边的显示不依赖客户端自定的置信度阈值；`inferred` 和 `conflicts_with` 样式按协议字段确定，`confidence` 显示数值。
 - 服务端通过 `cargo fmt --all`、严格 Clippy、`cargo test --all-targets --all-features` 和受影响集成测试。
 - 客户端通过现有 `typecheck`、`lint`、`test`，并完成真实数据和主题切换下的视觉验证。
 
@@ -572,8 +809,10 @@ PostgreSQL 是唯一真相源。全文、向量和图索引都可以从 SQL 重�
 - 嵌入模型选择：内部模型还是外部模型，维度和成本需要确认。
 - 实体类型词表是否需要增加行业特有类型；当前先使用固定 11 类。
 - 反哺是否纳入当前交付；数据模型和读接口已为其保留。
-- 图谱组件的归属：业务侧 Cytoscape.js 还是后续进入 `@stellar/ui`。
-- `suppressed`/`expired` 的清理策略和敏感内容删除流程；`active` 记忆和来源默认不设 TTL。
+- 图谱组件的归属：当前先用业务侧 Sigma.js + Graphology；后续是否进入 `@stellar/ui` 另行确认。
+- 全量节点图谱的布局、渲染、标签和拖拽性能尚未用真实规模数据验证；需要记录节点/边数、首屏时间、交互帧率和内存占用。
+- 不建模冲突、有效期和取代状态；矛盾和已被现实推翻的事实会作为独立记忆同时存在，检索可能同时返回。
+- `suppressed` 的清理策略和敏感内容删除流程；`active` 记忆和来源默认不设 TTL。
 - pgvector 扩展在部署镜像中的启用方式。
 - 关闭总开关会取消未处理的抽取/投影任务；关闭期间的历史 turn 不自动回填，若需要回填必须另设显式操作。
 - 关闭总开关不删除已有记忆数据，存储仍按长期数据占用容量；删除是独立的数据治理动作。
@@ -581,6 +820,7 @@ PostgreSQL 是唯一真相源。全文、向量和图索引都可以从 SQL 重�
 - PostgreSQL 递归 CTE 在 1–2 跳图扩展下的性能尚未验证；Graphiti、Hindsight 等参考方案的图检索多依赖专用图库或记忆服务，需用真实数据压测，不能直接假定 PostgreSQL 足够。
 - 实体合并后关系重指向和 `memory_relation_sources` 去重需要真实数据验证，避免合并造成关系丢失或重复边。
 - 主题 ID 只在当前投影版本内有效，客户端不能把它当作持久引用；主题重建后的选中态需要重置。
+- 图谱分页期间发生投影重建时，游标、主题选择和返回计数必须按版本处理；需要并发重建测试证明不会混合两个版本的节点和边。
 - 抽取器 API Key 存在于部署环境，需要与 `ENCRYPTION_KEY` 同等级管理；轮换后需要重启服务。
 - 抽取器是单模型、无回退；模型或上游不可用时记忆抽取暂停，但不影响协议调用。
 - 抽取器模型必须提供 OpenAI 兼容 Chat Completions 接口；只提供 Responses 的模型不能用于团队记忆抽取。
@@ -610,7 +850,7 @@ PostgreSQL 是唯一真相源。全文、向量和图索引都可以从 SQL 重�
 - `prelay-server/src/store/schema/tables/memory_sources.rs`
 - `prelay-server/src/store/storage/memories.rs`
 - `prelay-server/src/store/rollout/mod.rs`
-- `prelay-server/docs/superpowers/specs/2026-11-04-conversation-content-source-design.md`
-- `prelay-server/docs/superpowers/specs/2026-10-22-activity-rollout-storage-design.md`
+- `prelay-server/docs/specs/2026-11-04-conversation-content-source-design.md`
+- `prelay-server/docs/specs/2026-10-22-activity-rollout-storage-design.md`
 - `prelay-client/app/components/dashboard/frame/Shell.vue`
 - `prelay-client/package.json`

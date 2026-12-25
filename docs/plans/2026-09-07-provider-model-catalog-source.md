@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust, Axum, SeaORM/SeaQuery, PostgreSQL, SQLite, shared Rust protocol crate, Tauri, Nuxt/Vue, Bun/Vitest.
 
-**Spec:** `prelay-server/docs/superpowers/specs/2026-09-07-provider-model-catalog-source-design.md`
+**Spec:** `prelay-server/docs/specs/2026-09-07-provider-model-catalog-source-design.md`
 
 ## Global Constraints
 

@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust 2021、Axum 0.7、SeaORM 2、PostgreSQL、serde_json、AES-GCM、chrono。
 
-**Spec:** `docs/superpowers/specs/2026-10-30-responses-state-protocol.md`
+**Spec:** `docs/specs/2026-10-30-responses-state-protocol.md`
 
 ## Global Constraints
 
@@ -50,7 +50,7 @@
 - `src/store/entity/identity/response_sessions.rs`：SeaORM 字段和关系。
 - `src/store/storage/sessions.rs`：精确状态读写、加密、TTL 删除。
 - `src/bootstrap/tasks.rs`、`src/bootstrap/serve.rs`：启动清理和每日清理。
-- `docs/superpowers/specs/2026-10-30-responses-state-protocol.md`：随实现更新边界和错误契约。
+- `docs/specs/2026-10-30-responses-state-protocol.md`：随实现更新边界和错误契约。
 
 ---
 
@@ -1490,7 +1490,7 @@ git commit -m "清理过期响应状态并解耦供应商标识"
 **Files:**
 - Modify: `README.md`
 - Modify: `docs/architecture/database.md`
-- Modify: `docs/superpowers/specs/2026-10-30-responses-state-protocol.md`
+- Modify: `docs/specs/2026-10-30-responses-state-protocol.md`
 - Modify: `docs/reviews/2026-10-30-服务端重构与发布就绪性评审.md`
 
 **Interfaces:**
@@ -1538,7 +1538,7 @@ Expected: 全部通过。若 `TEST_POSTGRES_URL` 指向的运行中 PostgreSQL �
 - [ ] **Step 4: 提交**
 
 ```powershell
-git add README.md docs/architecture/database.md docs/superpowers/specs/2026-10-30-responses-state-protocol.md docs/reviews/2026-10-30-服务端重构与发布就绪性评审.md
+git add README.md docs/architecture/database.md docs/specs/2026-10-30-responses-state-protocol.md docs/reviews/2026-10-30-服务端重构与发布就绪性评审.md
 git commit -m "同步 Responses 状态协议文档"
 ```
 

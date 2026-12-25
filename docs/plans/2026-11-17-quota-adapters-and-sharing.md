@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust、Axum、SeaORM、PostgreSQL、Vue 3、Nuxt、Tauri、Bun
 
-**Spec:** `docs/superpowers/specs/2026-11-17-quota-design.md`
+**Spec:** `docs/specs/2026-11-17-quota-design.md`
 
 **参考实现:** `.refs/magpie` 的 `internal/provider/quotas.go`、`planquota.go`、`balance.go`、`quota_last.go`、`internal/budget/budget.go`
 

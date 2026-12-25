@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust、Axum、SeaORM/SeaQuery、SQLite/PostgreSQL、Serde、Tauri 2、Nuxt 4、Vue、Bun、`@stellar/ui`
 
-**Spec:** `prelay-server/docs/superpowers/specs/2026-09-08-provider-sharing-design.md`
+**Spec:** `prelay-server/docs/specs/2026-09-08-provider-sharing-design.md`
 
 ## Global Constraints
 
@@ -305,7 +305,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --all-targets --all-features
 
 **Files:**
 - Verify all files listed above
-- Verify: `prelay-server/docs/superpowers/specs/2026-09-08-provider-sharing-design.md`
+- Verify: `prelay-server/docs/specs/2026-09-08-provider-sharing-design.md`
 - Update: submodule pointers in `prelay-server/crates/protocol` and `prelay-client/crates/protocol` only after the protocol repository change is committed and authorized
 
 - [ ] **Step 1: Run protocol verification** from `prelay-protocol`.

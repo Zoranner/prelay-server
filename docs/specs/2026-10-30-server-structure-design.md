@@ -1,6 +1,6 @@
 # 服务端目录结构设计
 
-本设计取代 `docs/superpowers/specs/2026-08-29-server-structure-design.md` 中的目录约定。那份文档描述的 `messages` 协议和 SQLite 支持已经移除，但它的两条原则继续有效：目录表达职责，单个 Rust 文件不超过 450 行。本文只重新定义顶层归属规则和目标目录。
+本设计取代 `docs/specs/2026-08-29-server-structure-design.md` 中的目录约定。那份文档描述的 `messages` 协议和 SQLite 支持已经移除，但它的两条原则继续有效：目录表达职责，单个 Rust 文件不超过 450 行。本文只重新定义顶层归属规则和目标目录。
 
 ## 问题
 

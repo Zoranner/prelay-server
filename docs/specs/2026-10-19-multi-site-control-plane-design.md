@@ -153,7 +153,7 @@ Endpoint Token 仍按站点签发：同一个 Endpoint 在不同站点有各自�
 6. 控制面轮询 token endpoint，校验 ID Token 和 JWKS。
 7. 控制面解析 `person_id`，绑定设备身份，签发设备凭据和站点 Endpoint Token。
 
-OIDC 一中心三网关的接入建议见 `docs/superpowers/specs/2026-10-19-oidc-one-center-three-gateways-proposal.md`。核心是“一个逻辑 issuer + 三个网络接入点”，接入点不签发 Token。
+OIDC 一中心三网关的接入建议见 `docs/specs/2026-10-19-oidc-one-center-three-gateways-proposal.md`。核心是“一个逻辑 issuer + 三个网络接入点”，接入点不签发 Token。
 
 ### Endpoint Token
 

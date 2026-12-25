@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust、Axum、Reqwest、Tokio、Serde、Tauri 2、Nuxt 4、Bun。
 
-**Spec:** `docs/superpowers/specs/2026-08-28-extensions-integration-design.md`
+**Spec:** `docs/specs/2026-08-28-extensions-integration-design.md`
 
 ## Global Constraints
 

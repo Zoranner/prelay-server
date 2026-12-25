@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust, Axum, SeaORM, SQLite, PostgreSQL, `prelay-protocol`, Tauri client, Bun tests.
 
-**Spec:** `docs/superpowers/specs/2026-08-31-activity-memory-design.md`
+**Spec:** `docs/specs/2026-08-31-activity-memory-design.md`
 
 ## Global Constraints
 

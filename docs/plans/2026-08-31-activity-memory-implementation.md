@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust 2021、Axum、Tokio、SeaORM、SeaQuery、Serde、SQLite、PostgreSQL、`prelay-protocol`、Tauri 管理 API。
 
-**Spec:** `docs/superpowers/specs/2026-08-31-activity-memory-design.md`
+**Spec:** `docs/specs/2026-08-31-activity-memory-design.md`
 
 ## Global Constraints
 
