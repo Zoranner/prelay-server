@@ -10,6 +10,7 @@ mod tests;
 pub(crate) enum NewYearRequest {
     Create {
         visualization_root: String,
+        test_marker: bool,
     },
     Show {
         visualization_root: String,

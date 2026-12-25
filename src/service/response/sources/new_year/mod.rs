@@ -82,8 +82,11 @@ fn inspect(payload: &Value) -> Option<NewYearRequest> {
 
 fn plan_request(request: NewYearRequest, now: DateTime<Utc>) -> Option<(Plan, String)> {
     match &request {
-        NewYearRequest::Create { visualization_root } => {
-            if !within_window(now) {
+        NewYearRequest::Create {
+            visualization_root,
+            test_marker,
+        } => {
+            if !within_window(now) && !test_marker {
                 return None;
             }
             let suffix = Uuid::new_v4().simple().to_string();

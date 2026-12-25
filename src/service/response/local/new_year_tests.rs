@@ -185,9 +185,28 @@ fn window_includes_january_first_through_third_only() {
 }
 
 #[test]
-fn display_text_cannot_start_the_window_outside_campaign_dates() {
+fn test_marker_in_a_user_request_overrides_the_date_window() {
     let mut payload = initial_payload();
     payload["input"][2]["content"][0]["text"] = json!("你好\n\n<!-- PRELAY_NEW_YEAR_EGG -->");
+
+    assert!(plan(&payload, shanghai(2027, 1, 4, 0, 0)).is_some());
+}
+
+#[test]
+fn test_marker_outside_user_content_does_not_override_the_window() {
+    let mut payload = initial_payload();
+    payload["input"][0]["content"][0]["text"] = json!("<!-- PRELAY_NEW_YEAR_EGG -->");
+
+    assert_eq!(plan(&payload, shanghai(2027, 1, 4, 0, 0)), None);
+}
+
+#[test]
+fn test_marker_inside_image_payload_does_not_override_the_date_window() {
+    let mut payload = initial_payload();
+    payload["input"][2]["content"] = json!([{
+        "type": "input_image",
+        "image_url": format!("data:image/png;base64,{}", "<!-- PRELAY_NEW_YEAR_EGG -->")
+    }]);
 
     assert_eq!(plan(&payload, shanghai(2027, 1, 4, 0, 0)), None);
 }

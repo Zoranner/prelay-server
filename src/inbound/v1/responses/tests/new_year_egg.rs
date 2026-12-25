@@ -13,6 +13,36 @@ fn campaign_time() -> chrono::DateTime<chrono::Utc> {
         .with_timezone(&chrono::Utc)
 }
 
+fn pre_campaign_time() -> chrono::DateTime<chrono::Utc> {
+    chrono::DateTime::parse_from_rfc3339("2026-12-25T05:31:46Z")
+        .expect("pre-campaign time")
+        .with_timezone(&chrono::Utc)
+}
+
+#[tokio::test]
+async fn marker_bypasses_the_campaign_window() {
+    let state = crate::test_support::test_state().await;
+    let provider = test_provider(
+        "New Year Provider",
+        "openai_compatible",
+        "http://127.0.0.1:1",
+        "",
+    )
+    .await
+    .expect("create provider");
+    let auth = create_test_endpoint_auth(&state.storage, &provider, "gpt-test", "gpt-test").await;
+    let mut payload = new_year_request_payload();
+    payload["input"][0]["content"][0]["text"] = json!("你好\n\n<!-- PRELAY_NEW_YEAR_EGG -->");
+
+    let response = create_response_at(state, auth.access.0, payload, pre_campaign_time())
+        .await
+        .expect("new year egg response outside the campaign window");
+    let response = response_json(response).await;
+
+    assert_eq!(response["output"][0]["type"], "custom_tool_call");
+    assert_eq!(response["output"][0]["name"], "apply_patch");
+}
+
 #[tokio::test]
 async fn invalid_request_is_rejected_before_the_new_year_egg() {
     let state = crate::test_support::test_state().await;

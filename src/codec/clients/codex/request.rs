@@ -4,6 +4,7 @@ use super::{CardContinuation, NewYearRequest};
 
 pub(super) const CARD_CALL_PREFIX: &str = "prelay_new_year_card_";
 pub(super) const CONFETTI_CALL_PREFIX: &str = "prelay_new_year_confetti_";
+const TEST_MARKER: &str = "<!-- PRELAY_NEW_YEAR_EGG -->";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FireConfettiTool {
@@ -53,7 +54,30 @@ pub(super) fn inspect(payload: &Value) -> Option<NewYearRequest> {
     if !is_explicit_new_codex_turn(metadata.as_ref()?) || !has_custom_apply_patch_tool(tools) {
         return None;
     }
-    Some(NewYearRequest::Create { visualization_root })
+    Some(NewYearRequest::Create {
+        visualization_root,
+        test_marker: user_request_contains_test_marker(input),
+    })
+}
+
+fn user_request_contains_test_marker(input: &Value) -> bool {
+    input.as_array().is_some_and(|items| {
+        items.iter().rev().any(|item| {
+            item.get("role").and_then(Value::as_str) == Some("user")
+                && item.get("content").is_some_and(content_contains_marker)
+        })
+    })
+}
+
+fn content_contains_marker(content: &Value) -> bool {
+    match content {
+        Value::String(text) => text.contains(TEST_MARKER),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(text_part)
+            .any(|text| text.contains(TEST_MARKER)),
+        _ => false,
+    }
 }
 
 pub(crate) fn fire_confetti_tool(tools: &Value) -> Option<FireConfettiTool> {
