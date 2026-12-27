@@ -48,7 +48,7 @@ pub(super) async fn single_installer_file_name(directory: PathBuf) -> Option<Str
             continue;
         }
         let candidate = entry.file_name().to_string_lossy().to_string();
-        if !is_safe_file_name(&candidate) {
+        if !is_safe_file_name(&candidate) || is_temporary_download_file_name(&candidate) {
             continue;
         }
         if file_name.replace(candidate).is_some() {
@@ -83,6 +83,10 @@ pub(super) fn is_safe_file_name(value: &str) -> bool {
         && value.chars().all(|character| {
             character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_')
         })
+}
+
+pub(super) fn is_temporary_download_file_name(value: &str) -> bool {
+    value.starts_with('.') || value.ends_with(".tmp")
 }
 
 #[cfg(test)]

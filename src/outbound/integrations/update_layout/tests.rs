@@ -1,4 +1,6 @@
-use super::{resolve_updates_root, target_directory, DEFAULT_UPDATES_DIRECTORY};
+use super::{
+    resolve_updates_root, single_installer_file_name, target_directory, DEFAULT_UPDATES_DIRECTORY,
+};
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
@@ -36,4 +38,29 @@ fn target_directory_validates_target_and_three_part_version() {
         target_directory(Path::new("updates/agent"), "windows", "x64", "26.1"),
         None
     );
+}
+
+#[tokio::test]
+async fn single_installer_ignores_temporary_download_files() {
+    let directory =
+        std::env::temp_dir().join(format!("prelay-update-layout-{}", uuid::Uuid::new_v4()));
+    tokio::fs::create_dir_all(&directory)
+        .await
+        .expect("create update directory");
+    tokio::fs::write(
+        directory.join(".Prelay_0.4.6_x64-setup.exe.leftover.tmp"),
+        b"partial",
+    )
+    .await
+    .expect("write temporary download");
+    assert_eq!(single_installer_file_name(directory.clone()).await, None);
+
+    tokio::fs::write(directory.join("Prelay_0.4.6_x64-setup.exe"), b"complete")
+        .await
+        .expect("write published installer");
+    assert_eq!(
+        single_installer_file_name(directory.clone()).await,
+        Some("Prelay_0.4.6_x64-setup.exe".to_string())
+    );
+    let _ = tokio::fs::remove_dir_all(directory).await;
 }

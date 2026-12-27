@@ -1,10 +1,19 @@
 use super::{
-    build_http_client, cache_directory_for_target, client_update_proxy_from_value,
-    is_windows_nsis_asset, normalize_version, validate_repository, windows_nsis_target,
-    CachedClientUpdate, ClientUpdateCache, GithubReleaseAsset,
+    build_http_client, cache_directory_for_target, cleanup_stale_staged_installers,
+    client_update_proxy_from_value, is_windows_nsis_asset, normalize_version, validate_repository,
+    windows_nsis_target, CachedClientUpdate, ClientUpdateCache, GithubReleaseAsset,
+    STAGING_DIRECTORY_NAME,
 };
 use prelay_protocol::ClientUpdateTarget;
-use std::{path::Path, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+    sync::oneshot,
+};
 
 fn temporary_cache_directory() -> std::path::PathBuf {
     std::env::temp_dir().join(format!("prelay-client-update-{}", uuid::Uuid::new_v4()))
@@ -53,6 +62,10 @@ async fn keeps_an_already_cached_installer_instead_of_downloading_it_again() {
     tokio::fs::write(&installer, b"cached")
         .await
         .expect("seed cached installer");
+    let leftover = directory.join(".Prelay_0.2.1_x64-setup.exe.leftover.tmp");
+    tokio::fs::write(&leftover, b"partial")
+        .await
+        .expect("seed leftover temporary installer");
 
     let cache = ClientUpdateCache::new(
         direct_client(),
@@ -68,6 +81,12 @@ async fn keeps_an_already_cached_installer_instead_of_downloading_it_again() {
         .await
         .expect("read cached installer");
     assert_eq!(content, b"cached");
+    assert!(
+        !tokio::fs::try_exists(&leftover)
+            .await
+            .expect("check leftover temporary installer"),
+        "a cached installer must clean leftover temporary downloads"
+    );
     let _ = tokio::fs::remove_dir_all(&cache_directory).await;
 }
 
@@ -90,6 +109,214 @@ async fn still_downloads_when_the_cached_installer_is_missing() {
         message.contains("download client installer")
             || message.contains("client installer download failed"),
         "unexpected download error: {message}"
+    );
+    let _ = tokio::fs::remove_dir_all(&cache_directory).await;
+}
+
+#[tokio::test]
+async fn keeps_an_installer_hidden_until_its_download_completes() {
+    let cache_directory = temporary_cache_directory();
+    let target = windows_target();
+    let payload = b"complete client installer payload".to_vec();
+    let split = payload.len() / 2;
+    let payload_length = payload.len();
+
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind test listener");
+    let address = listener.local_addr().expect("test listener address");
+    let (first_chunk_sent, first_chunk_sent_rx) = oneshot::channel();
+    let (release_remaining, release_remaining_rx) = oneshot::channel();
+    let response_body = payload.clone();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.expect("accept test connection");
+        let mut request = [0_u8; 4096];
+        let _ = socket.read(&mut request).await.expect("read test request");
+        socket
+            .write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {payload_length}\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .expect("write test response headers");
+        socket
+            .write_all(&response_body[..split])
+            .await
+            .expect("write first installer chunk");
+        socket.flush().await.expect("flush first installer chunk");
+        let _ = first_chunk_sent.send(());
+        let _ = release_remaining_rx.await;
+        socket
+            .write_all(&response_body[split..])
+            .await
+            .expect("write last installer chunk");
+    });
+
+    let cache = ClientUpdateCache::new(
+        direct_client(),
+        "Zoranner/prelay-client".to_string(),
+        cache_directory.clone(),
+    );
+    let update = CachedClientUpdate {
+        version: "0.4.6".to_string(),
+        file_name: "Prelay_0.4.6_x64-setup.exe".to_string(),
+    };
+    let download = tokio::spawn({
+        let cache = cache.clone();
+        let update = update.clone();
+        let target = target.clone();
+        async move {
+            let asset = GithubReleaseAsset {
+                name: update.file_name().to_string(),
+                browser_download_url: format!("http://{address}/{}", update.file_name()),
+            };
+            cache.download_asset(&asset, &update, &target).await
+        }
+    });
+
+    tokio::time::timeout(Duration::from_secs(5), first_chunk_sent_rx)
+        .await
+        .expect("first installer chunk sent in time")
+        .expect("first installer chunk signal");
+    wait_for_temporary_installer(&cache_directory).await;
+
+    assert!(
+        cache.latest(&target).await.is_none(),
+        "an in-progress installer must not be published as an update"
+    );
+
+    release_remaining
+        .send(())
+        .expect("release remaining installer bytes");
+    download
+        .await
+        .expect("join installer download")
+        .expect("download full installer");
+    server.await.expect("join test server");
+
+    let available = cache.latest(&target).await.expect("published installer");
+    assert_eq!(available.version, "0.4.6");
+    assert_eq!(available.file_name(), "Prelay_0.4.6_x64-setup.exe");
+    let published = cache_directory
+        .join("windows")
+        .join("x64")
+        .join("0.4.6")
+        .join("Prelay_0.4.6_x64-setup.exe");
+    assert_eq!(
+        tokio::fs::read(&published)
+            .await
+            .expect("read published installer"),
+        payload
+    );
+    let _ = tokio::fs::remove_dir_all(&cache_directory).await;
+}
+
+async fn wait_for_temporary_installer(root: &Path) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if contains_temporary_installer(root).await {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("temporary installer created while downloading");
+}
+
+async fn contains_temporary_installer(root: &Path) -> bool {
+    let mut directories = vec![PathBuf::from(root)];
+    while let Some(directory) = directories.pop() {
+        let Ok(mut entries) = tokio::fs::read_dir(&directory).await else {
+            continue;
+        };
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let Ok(file_type) = entry.file_type().await else {
+                continue;
+            };
+            if file_type.is_dir() {
+                directories.push(entry.path());
+            } else if entry.file_name().to_string_lossy().ends_with(".tmp") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[tokio::test]
+async fn ignores_leftover_temporary_installers_next_to_a_published_package() {
+    let cache_directory = temporary_cache_directory();
+    let target = windows_target();
+    let directory = cache_directory_for_target(&cache_directory, &target, "0.4.6")
+        .expect("valid cache directory");
+    tokio::fs::create_dir_all(&directory)
+        .await
+        .expect("create version directory");
+    tokio::fs::write(
+        directory.join(".Prelay_0.4.6_x64-setup.exe.leftover.tmp"),
+        b"partial",
+    )
+    .await
+    .expect("write leftover temporary installer");
+    let cache = ClientUpdateCache::new(
+        direct_client(),
+        "Zoranner/prelay-client".to_string(),
+        cache_directory.clone(),
+    );
+    assert!(
+        cache.latest(&target).await.is_none(),
+        "a temporary download must not be published as an update"
+    );
+
+    tokio::fs::write(directory.join("Prelay_0.4.6_x64-setup.exe"), b"complete")
+        .await
+        .expect("write published installer");
+    let update = cache.latest(&target).await.expect("published installer");
+    assert_eq!(update.version, "0.4.6");
+    assert_eq!(update.file_name(), "Prelay_0.4.6_x64-setup.exe");
+    let _ = tokio::fs::remove_dir_all(&cache_directory).await;
+}
+
+#[tokio::test]
+async fn cleans_stale_staged_installers_but_keeps_fresh_ones() {
+    let cache_directory = temporary_cache_directory();
+    let staging_directory = cache_directory.join(STAGING_DIRECTORY_NAME);
+    tokio::fs::create_dir_all(&staging_directory)
+        .await
+        .expect("create staging directory");
+    let stale = staging_directory.join(".stale-installer.tmp");
+    let fresh = staging_directory.join(".fresh-installer.tmp");
+    tokio::fs::write(&stale, b"stale")
+        .await
+        .expect("write stale staged installer");
+    tokio::fs::write(&fresh, b"fresh")
+        .await
+        .expect("write fresh staged installer");
+
+    let now = SystemTime::now();
+    let stale_file = std::fs::File::options()
+        .write(true)
+        .open(&stale)
+        .expect("open stale staged installer");
+    stale_file
+        .set_modified(now - Duration::from_secs(25 * 60 * 60))
+        .expect("age stale staged installer");
+    cleanup_stale_staged_installers(&staging_directory, now).await;
+
+    assert!(
+        !tokio::fs::try_exists(&stale)
+            .await
+            .expect("check stale staged installer"),
+        "stale staged downloads must be removed"
+    );
+    assert!(
+        tokio::fs::try_exists(&fresh)
+            .await
+            .expect("check fresh staged installer"),
+        "fresh staged downloads must be kept"
     );
     let _ = tokio::fs::remove_dir_all(&cache_directory).await;
 }

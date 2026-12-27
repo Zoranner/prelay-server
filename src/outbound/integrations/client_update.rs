@@ -1,7 +1,7 @@
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use anyhow::{bail, Context, Result};
@@ -12,13 +12,15 @@ use tokio::{io::AsyncWriteExt, sync::Mutex};
 use uuid::Uuid;
 
 use super::update_layout::{
-    is_safe_file_name, is_safe_path_component, parse_version, single_installer_file_name,
-    target_directory, updates_root_from_environment,
+    is_safe_file_name, is_safe_path_component, is_temporary_download_file_name, parse_version,
+    single_installer_file_name, target_directory, updates_root_from_environment,
 };
 
 const DEFAULT_REPOSITORY: &str = "Zoranner/prelay-client";
 const CLIENT_UPDATE_PROXY_ENV: &str = "CLIENT_UPDATE_PROXY";
 const GITHUB_API_BASE_URL: &str = "https://api.github.com";
+const STAGING_DIRECTORY_NAME: &str = ".staging";
+const STALE_STAGING_FILE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Clone)]
 pub struct ClientUpdateCache {
@@ -96,6 +98,7 @@ impl ClientUpdateCache {
 
     pub async fn refresh(&self) -> Result<()> {
         let _refresh_guard = self.refresh_lock.lock().await;
+        cleanup_stale_staged_installers(&self.staging_directory(), SystemTime::now()).await;
         let release = self.fetch_latest_release().await?;
         let updates = release
             .assets
@@ -147,6 +150,7 @@ impl ClientUpdateCache {
             .await
             .unwrap_or(false)
         {
+            remove_leftover_temporary_installers(&directory).await;
             tracing::info!(
                 file_name = %update.file_name,
                 version = %update.version,
@@ -163,10 +167,12 @@ impl ClientUpdateCache {
             .context("download client installer")?
             .error_for_status()
             .context("client installer download failed")?;
-        tokio::fs::create_dir_all(&directory)
+        let staging_directory = self.staging_directory();
+        tokio::fs::create_dir_all(&staging_directory)
             .await
-            .context("create client update cache directory")?;
-        let temporary = directory.join(format!(".{}.{}.tmp", update.file_name, Uuid::new_v4()));
+            .context("create client update staging directory")?;
+        let temporary =
+            staging_directory.join(format!(".{}.{}.tmp", update.file_name, Uuid::new_v4()));
         let mut file = tokio::fs::File::create(&temporary)
             .await
             .context("create temporary client installer")?;
@@ -185,6 +191,10 @@ impl ClientUpdateCache {
             return Err(error);
         }
 
+        tokio::fs::create_dir_all(&directory)
+            .await
+            .context("create client update cache directory")?;
+        remove_leftover_temporary_installers(&directory).await;
         if tokio::fs::try_exists(&installer_path)
             .await
             .unwrap_or(false)
@@ -193,9 +203,11 @@ impl ClientUpdateCache {
                 .await
                 .context("replace cached client installer")?;
         }
-        tokio::fs::rename(&temporary, installer_path)
-            .await
-            .context("publish cached client installer")
+        if let Err(error) = tokio::fs::rename(&temporary, &installer_path).await {
+            let _ = tokio::fs::remove_file(&temporary).await;
+            return Err(error).context("publish cached client installer");
+        }
+        Ok(())
     }
 
     async fn load_cached_update(&self, target: &ClientUpdateTarget) -> Option<CachedClientUpdate> {
@@ -224,6 +236,68 @@ impl ClientUpdateCache {
             latest = select_newer_update(latest, Some(update));
         }
         latest
+    }
+
+    fn staging_directory(&self) -> PathBuf {
+        self.cache_directory.join(STAGING_DIRECTORY_NAME)
+    }
+}
+
+async fn cleanup_stale_staged_installers(staging_directory: &Path, now: SystemTime) {
+    let Ok(mut entries) = tokio::fs::read_dir(staging_directory).await else {
+        return;
+    };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let Ok(metadata) = entry.metadata().await else {
+            continue;
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        let Ok(modified) = metadata.modified() else {
+            continue;
+        };
+        let Ok(age) = now.duration_since(modified) else {
+            continue;
+        };
+        if age < STALE_STAGING_FILE_AGE {
+            continue;
+        }
+        if let Err(error) = tokio::fs::remove_file(entry.path()).await {
+            tracing::debug!(
+                error = %error,
+                path = %entry.path().display(),
+                "failed to remove stale staged client installer"
+            );
+        }
+    }
+}
+
+async fn remove_leftover_temporary_installers(directory: &Path) {
+    let Ok(mut entries) = tokio::fs::read_dir(directory).await else {
+        return;
+    };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let file_name = entry.file_name();
+        let Some(file_name) = file_name.to_str() else {
+            continue;
+        };
+        if !is_temporary_download_file_name(file_name) {
+            continue;
+        }
+        let Ok(file_type) = entry.file_type().await else {
+            continue;
+        };
+        if !file_type.is_file() {
+            continue;
+        }
+        if let Err(error) = tokio::fs::remove_file(entry.path()).await {
+            tracing::debug!(
+                error = %error,
+                path = %entry.path().display(),
+                "failed to remove leftover client download"
+            );
+        }
     }
 }
 
