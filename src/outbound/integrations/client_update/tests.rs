@@ -1,7 +1,7 @@
 use super::{
     build_http_client, cache_directory_for_target, client_update_proxy_from_value,
     is_windows_nsis_asset, normalize_version, validate_repository, windows_nsis_target,
-    CachedClientUpdate, ClientUpdateCache, GithubReleaseAsset, DEFAULT_CACHE_DIRECTORY,
+    CachedClientUpdate, ClientUpdateCache, GithubReleaseAsset,
 };
 use prelay_protocol::ClientUpdateTarget;
 use std::{path::Path, time::Duration};
@@ -95,8 +95,9 @@ async fn still_downloads_when_the_cached_installer_is_missing() {
 }
 
 #[test]
-fn stores_client_updates_outside_the_database_directory_by_default() {
-    assert_eq!(DEFAULT_CACHE_DIRECTORY, "updates");
+fn stores_client_updates_in_the_client_product_directory_by_default() {
+    let root = super::super::update_layout::resolve_updates_root(None, None);
+    assert_eq!(root.join("client"), Path::new("updates").join("client"));
 }
 
 #[test]
@@ -121,8 +122,8 @@ fn selects_original_installers_from_the_requested_target_directory() {
         architecture: "x64".to_string(),
     };
     assert_eq!(
-        cache_directory_for_target(Path::new("updates"), &target, "0.3.0").unwrap(),
-        Path::new("updates/windows/x64/0.3.0")
+        cache_directory_for_target(Path::new("updates/client"), &target, "0.3.0").unwrap(),
+        Path::new("updates/client/windows/x64/0.3.0")
     );
     assert_eq!(
         windows_nsis_target("Prelay_0.3.0_arm64-setup.exe")

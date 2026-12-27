@@ -7,6 +7,7 @@ use sea_orm::{
 
 use crate::{
     domain::catalog::ProviderCatalog,
+    outbound::integrations::agent_update::AgentUpdateStore,
     outbound::integrations::client_update::ClientUpdateCache,
     outbound::integrations::extensions::ExtensionCatalog,
     store::connect::DatabaseConfig,
@@ -110,6 +111,7 @@ pub async fn test_state() -> AppState {
         client: reqwest::Client::new(),
         provider_clients: Default::default(),
         client_update: ClientUpdateCache::unavailable(reqwest::Client::new()),
+        agent_update: AgentUpdateStore::unavailable(),
         extensions: ExtensionCatalog::unavailable(reqwest::Client::new()),
         failover: Default::default(),
         session_routes: Default::default(),

@@ -11,8 +11,12 @@ use serde::Deserialize;
 use tokio::{io::AsyncWriteExt, sync::Mutex};
 use uuid::Uuid;
 
+use super::update_layout::{
+    is_safe_file_name, is_safe_path_component, parse_version, single_installer_file_name,
+    target_directory, updates_root_from_environment,
+};
+
 const DEFAULT_REPOSITORY: &str = "Zoranner/prelay-client";
-const DEFAULT_CACHE_DIRECTORY: &str = "updates";
 const CLIENT_UPDATE_PROXY_ENV: &str = "CLIENT_UPDATE_PROXY";
 const GITHUB_API_BASE_URL: &str = "https://api.github.com";
 
@@ -65,9 +69,7 @@ impl ClientUpdateCache {
             .unwrap_or_else(|_| DEFAULT_REPOSITORY.to_string());
         validate_repository(&repository)?;
 
-        let cache_directory = std::env::var("CLIENT_UPDATE_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from(DEFAULT_CACHE_DIRECTORY));
+        let cache_directory = updates_root_from_environment().join("client");
         Ok(Self::new(client, repository, cache_directory))
     }
 
@@ -307,58 +309,21 @@ fn cache_directory_for_target(
     target: &ClientUpdateTarget,
     version: &str,
 ) -> Option<PathBuf> {
-    if !is_safe_path_component(&target.platform)
-        || !is_safe_path_component(&target.architecture)
-        || (!version.is_empty() && parse_version(version).is_none())
-    {
-        return None;
-    }
-    let directory = cache_directory
-        .join(&target.platform)
-        .join(&target.architecture);
-    (!version.is_empty())
-        .then(|| directory.join(version))
-        .or(Some(directory))
-}
-
-fn is_safe_path_component(value: &str) -> bool {
-    !value.is_empty()
-        && value
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
-}
-
-fn is_safe_file_name(value: &str) -> bool {
-    !value.is_empty()
-        && Path::new(value)
-            .file_name()
-            .is_some_and(|file_name| file_name == value)
-        && value.chars().all(|character| {
-            character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_')
-        })
+    target_directory(
+        cache_directory,
+        &target.platform,
+        &target.architecture,
+        version,
+    )
 }
 
 async fn find_installer_in_version_directory(
     directory: PathBuf,
     version: String,
 ) -> Option<CachedClientUpdate> {
-    let mut entries = tokio::fs::read_dir(directory).await.ok()?;
-    let mut file_name = None;
-    while let Ok(Some(entry)) = entries.next_entry().await {
-        if !entry.file_type().await.ok()?.is_file() {
-            continue;
-        }
-        let candidate = entry.file_name().to_string_lossy().to_string();
-        if !is_safe_file_name(&candidate) {
-            continue;
-        }
-        if file_name.replace(candidate).is_some() {
-            return None;
-        }
-    }
     Some(CachedClientUpdate {
         version,
-        file_name: file_name?,
+        file_name: single_installer_file_name(directory).await?,
     })
 }
 
@@ -380,16 +345,6 @@ fn is_newer_version(candidate: &str, current: &str) -> bool {
         (parse_version(candidate), parse_version(current)),
         (Some(candidate), Some(current)) if candidate > current
     )
-}
-
-fn parse_version(value: &str) -> Option<[u64; 3]> {
-    let parts = value.split('.').collect::<Vec<_>>();
-    (parts.len() == 3).then_some(())?;
-    Some([
-        parts[0].parse().ok()?,
-        parts[1].parse().ok()?,
-        parts[2].parse().ok()?,
-    ])
 }
 
 #[cfg(test)]

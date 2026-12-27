@@ -5,6 +5,7 @@ use crate::{
     outbound::{
         client,
         integrations::{
+            agent_update::AgentUpdateStore,
             client_update::{self, ClientUpdateCache},
             extensions::ExtensionCatalog,
         },
@@ -120,6 +121,7 @@ pub async fn serve() -> anyhow::Result<()> {
     )?;
     let client_update = ClientUpdateCache::from_environment(client_update_client).await?;
     spawn_client_update_refresh(client_update.clone());
+    let agent_update = AgentUpdateStore::from_environment();
     let extensions = ExtensionCatalog::from_environment(client.clone())?;
     extensions.warm();
     let (durable_sequence, applied_sequence) = recording.sequence_handles();
@@ -135,6 +137,7 @@ pub async fn serve() -> anyhow::Result<()> {
         client,
         provider_clients: Default::default(),
         client_update,
+        agent_update,
         extensions,
         failover: Default::default(),
         session_routes: Default::default(),

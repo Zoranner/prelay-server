@@ -15,6 +15,9 @@ use super::{ApiError, ApiQuery};
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/updates/client", get(latest))
+        .route("/updates/client/download", get(download))
+        // 兼容尚未切换到 /api/updates/client* 的旧版桌面客户端；客户端更新后删除。
         .route("/client-update", get(latest))
         .route("/client-update/download", get(download))
 }
@@ -29,7 +32,7 @@ async fn latest(
         version: update.version,
         file_name,
         download_path: format!(
-            "/api/client-update/download?platform={}&architecture={}",
+            "/api/updates/client/download?platform={}&architecture={}",
             target.platform, target.architecture
         ),
     }))

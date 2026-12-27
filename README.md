@@ -57,11 +57,13 @@ proxy_url = "http://127.0.0.1:7890"
 
 只支持 `http` 与 `https`，留空或不写表示直连。配置后，该供应商的协议转发、连通性检查和协议测试都经过这个代理，其他供应商不受影响；同一个代理地址只建一个 HTTP 客户端，连接池复用。代理地址属于目录配置，改动后需要重启服务生效。没有配置代理的供应商仍走直连，客户端更新下载链路不受影响，仍按 `CLIENT_UPDATE_PROXY` 处理。
 
-## 客户端更新
+## 更新包
 
-服务启动后在后台检查 GitHub Release，并每 6 小时刷新一次 Windows NSIS 安装包缓存；刷新不阻塞服务监听，缓存中已有当前版本的安装包时也不会重复下载。默认仓库是 `Zoranner/prelay-client`，缓存目录是 `updates`；分别可通过 `CLIENT_UPDATE_REPOSITORY`（`owner/repository` 格式）、`CLIENT_UPDATE_PROXY`（仅用于客户端更新检查和安装包下载的 HTTP/HTTPS 代理地址）和 `CLIENT_UPDATE_DIR` 覆盖。直接运行服务时，代理可以填写 `http://127.0.0.1:7890`；Docker 部署时应填写容器可访问的代理地址。上游请求使用独立的直连 HTTP Client，不读取 `CLIENT_UPDATE_PROXY`。刷新失败时，服务会继续保留并提供最近一次成功缓存的安装包。也可以直接按 `updates/<平台>/<架构>/<版本>/<发布产物原文件名>` 放入安装包，服务会选择对应平台和架构目录中的最高版本，无需额外清单。
+服务启动后在后台检查客户端 GitHub Release，并每 6 小时刷新一次 Windows NSIS 安装包缓存；刷新不阻塞服务监听，缓存中已有当前版本的安装包时也不会重复下载。默认仓库是 `Zoranner/prelay-client`；更新根目录由 `UPDATES_DIR` 指定，默认 `updates`（旧 `CLIENT_UPDATE_DIR` 仅在 `UPDATES_DIR` 未设置时作为同一根目录的兼容别名）。`CLIENT_UPDATE_REPOSITORY`（`owner/repository` 格式）和 `CLIENT_UPDATE_PROXY`（仅用于客户端更新检查和安装包下载的 HTTP/HTTPS 代理地址）分别控制仓库和代理。直接运行服务时，代理可以填写 `http://127.0.0.1:7890`；Docker 部署时应填写容器可访问的代理地址。上游请求使用独立的直连 HTTP Client，不读取 `CLIENT_UPDATE_PROXY`。刷新失败时，服务会继续保留并提供最近一次成功缓存的安装包。
 
-已注册设备可通过 `GET /api/client-update` 查询缓存版本，并通过 `GET /api/client-update/download` 下载安装包。服务尚未获得有效安装包时，这两个接口返回 `client_update_unavailable`；桌面客户端不直接访问 GitHub。
+更新目录按产品分层：客户端安装包位于 `<UPDATES_DIR>/client/<平台>/<架构>/<版本>/<发布产物原文件名>`，GitHub 刷新只写该目录；智能体安装包位于 `<UPDATES_DIR>/agent/<平台>/<架构>/<版本>/<文件名>`，服务端只读扫描，不自动刷新。两个目录都按版本目录名选择三段数字版本最高者，无需额外清单。原有的 `updates/<平台>/<架构>/...` 客户端缓存需一次性迁移到 `updates/client/<平台>/<架构>/...`。
+
+已注册设备可通过 `GET /api/updates/client` 查询客户端更新、通过 `GET /api/updates/client/download` 下载安装包；通过 `GET /api/updates/agent` 查询智能体安装包、通过 `GET /api/updates/agent/download` 下载智能体安装包。旧客户端使用的 `/api/client-update` 和 `/api/client-update/download` 暂时保留为同一处理器的兼容别名。服务尚未获得有效包时分别返回 `client_update_unavailable` 和 `agent_update_unavailable`；桌面客户端不直接访问 GitHub。
 
 ## 部署
 
@@ -82,7 +84,7 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml up -d --pull 
 
 升级已有部署前必须同时备份 PostgreSQL 数据、`ACTIVITY_ROLLOUT_DIR` 和 `RECORDING_JOURNAL_DIR`，并确认活动目录与记录目录可由容器用户写入。WAL 是物化完成前的权威记录来源，不能在未排空时单独恢复旧备份；`activity_rollout_v2` 会补齐 `activity_rollouts` 的线程、窗口和行号字段，移除 `rollout_path` 唯一索引；旧活动行没有线程和行号区间。初始化仍会删除旧 `activity_contents` 表，并在 `anthropic_removal_v1` 中删除 Anthropic 活动及其 `activity_rollouts` 索引，由 `responses_legacy_cleanup_v1` 删除 `identity_response_sessions` 中 `legacy_internal_v1` 的历史行；数据库 schema 迁移本身不会移动或删除旧活动级 JSONL 文件，日期目录布局迁移在服务启动时单独执行，失败时启动中止并保留迁移清单。
 
-使用该 Compose 文件时，客户端安装包的容器内目录是 `/app/updates`，对应宿主机的 `deploy/updates`。GitHub 不可用时，可将发布产物原文件直接放入对应目标和版本目录，例如 `deploy/updates/windows/x64/0.2.0/Prelay_0.2.0_x64-setup.exe`。
+使用该 Compose 文件时，更新根目录在容器内是 `/app/updates`，对应宿主机的 `deploy/app/updates`。GitHub 不可用时，可将客户端发布产物原文件直接放入 `deploy/app/updates/client/windows/x64/<版本>/`，智能体安装包放入 `deploy/app/updates/agent/windows/x64/<版本>/`，例如 `deploy/app/updates/client/windows/x64/0.2.0/Prelay_0.2.0_x64-setup.exe` 和 `deploy/app/updates/agent/windows/x64/26.1.0/OpenAI.Codex_26.1.0_x64.exe`。
 
 也可以让服务连接外部 PostgreSQL 实例：为服务设置固定的 `ENCRYPTION_KEY`，并将 `DATABASE_URL` 设为该实例中一个全新空数据库的连接串。
 

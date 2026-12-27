@@ -17,6 +17,7 @@ pub struct AppState {
     pub client: reqwest::Client,
     pub provider_clients: outbound::client::ProviderClientCache,
     pub client_update: outbound::integrations::client_update::ClientUpdateCache,
+    pub agent_update: outbound::integrations::agent_update::AgentUpdateStore,
     pub extensions: outbound::integrations::extensions::ExtensionCatalog,
     pub failover: service::failover::FailoverRegistry,
     pub session_routes: service::session_routes::SessionRouteRegistry,

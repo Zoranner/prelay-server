@@ -74,6 +74,7 @@ async fn test_state_with_connection() -> (AppState, DatabaseConnection) {
         client_update: crate::outbound::integrations::client_update::ClientUpdateCache::unavailable(
             reqwest::Client::new(),
         ),
+        agent_update: crate::outbound::integrations::agent_update::AgentUpdateStore::unavailable(),
         extensions: crate::outbound::integrations::extensions::ExtensionCatalog::unavailable(
             reqwest::Client::new(),
         ),

@@ -9,6 +9,8 @@ mod support;
 #[path = "test_context/mod.rs"]
 mod test_context;
 
+#[path = "management/agent_update.rs"]
+mod agent_update;
 #[path = "management/endpoint_access.rs"]
 mod endpoint_access;
 #[path = "management/endpoints.rs"]

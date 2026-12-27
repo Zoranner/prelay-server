@@ -6,6 +6,7 @@ use axum::{
 
 use crate::AppState;
 
+mod agent_update;
 pub mod auth;
 mod catalog;
 mod client_update;
@@ -24,6 +25,7 @@ pub fn router(state: AppState) -> Router {
         .merge(endpoints::router())
         .merge(catalog::router())
         .merge(stats::router())
+        .merge(agent_update::router())
         .merge(client_update::router())
         .merge(extensions::router())
         .route(

@@ -5,6 +5,7 @@ pub(crate) fn http_status_for(code: ProtocolErrorCode) -> StatusCode {
     match code {
         ProtocolErrorCode::NotFound => StatusCode::NOT_FOUND,
         ProtocolErrorCode::ClientUpdateUnavailable => StatusCode::NOT_FOUND,
+        ProtocolErrorCode::AgentUpdateUnavailable => StatusCode::NOT_FOUND,
         ProtocolErrorCode::ExtensionCatalogUnavailable => StatusCode::SERVICE_UNAVAILABLE,
         ProtocolErrorCode::ExtensionContentInvalid => StatusCode::UNPROCESSABLE_ENTITY,
         ProtocolErrorCode::ExtensionNotFound | ProtocolErrorCode::ExtensionVersionNotFound => {
