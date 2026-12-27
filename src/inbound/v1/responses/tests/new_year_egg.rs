@@ -14,7 +14,7 @@ fn campaign_time() -> chrono::DateTime<chrono::Utc> {
 }
 
 fn pre_campaign_time() -> chrono::DateTime<chrono::Utc> {
-    chrono::DateTime::parse_from_rfc3339("2026-12-25T05:31:46Z")
+    chrono::DateTime::parse_from_rfc3339("2026-11-27T05:31:46Z")
         .expect("pre-campaign time")
         .with_timezone(&chrono::Utc)
 }

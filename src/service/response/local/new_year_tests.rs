@@ -175,13 +175,14 @@ fn completed_confetti_returns_to_the_normal_model_request() {
 }
 
 #[test]
-fn window_includes_january_first_through_third_only() {
+fn window_runs_from_november_28_through_january_third() {
     let payload = initial_payload();
 
+    assert_eq!(plan(&payload, shanghai(2026, 11, 27, 23, 59)), None);
+    assert!(plan(&payload, shanghai(2026, 11, 28, 0, 0)).is_some());
     assert!(plan(&payload, shanghai(2027, 1, 1, 0, 0)).is_some());
     assert!(plan(&payload, shanghai(2027, 1, 3, 23, 59)).is_some());
     assert_eq!(plan(&payload, shanghai(2027, 1, 4, 0, 0)), None);
-    assert_eq!(plan(&payload, shanghai(2026, 12, 31, 23, 59)), None);
 }
 
 #[test]
