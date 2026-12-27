@@ -8,6 +8,8 @@ use super::{NewYearRequest, RenderedNewYear};
 const VISUALIZE_CHAR: char = '\u{e200}';
 const VISUALIZE_VALUE_CHAR: char = '\u{e202}';
 const VISUALIZE_END_CHAR: char = '\u{e201}';
+const CREATE_REASONING_TEXT: &str = "先写一张新年贺卡文件。";
+const SHOW_REASONING_TEXT: &str = "贺卡文件已经写好，展示贺卡并撒下彩纸。";
 use crate::codec::bridge::responses::encode::encode_response_envelope;
 use crate::codec::bridge::stream::ResponsesSseWriter;
 
@@ -45,7 +47,8 @@ fn render_stream_body(
 
     match request {
         NewYearRequest::Create { .. } => {
-            let item = &output[0];
+            append_reasoning_events(&mut body, &mut writer, 0, &output[0]);
+            let item = &output[1];
             let added = json!({
                 "id": item["id"],
                 "type": "custom_tool_call",
@@ -54,14 +57,15 @@ fn render_stream_body(
                 "name": "apply_patch",
                 "input": ""
             });
-            body.push_str(&writer.output_item("response.output_item.added", 0, &added));
-            body.push_str(&writer.output_item("response.output_item.done", 0, item));
+            body.push_str(&writer.output_item("response.output_item.added", 1, &added));
+            body.push_str(&writer.output_item("response.output_item.done", 1, item));
         }
         NewYearRequest::Show { continuation, .. } => {
             let call_id = format!("{CONFETTI_CALL_PREFIX}{suffix}");
             let confetti_tool = &continuation.confetti_tool;
-            append_visualization_events(&mut body, &mut writer, &output[0]);
-            let item = &output[1];
+            append_reasoning_events(&mut body, &mut writer, 0, &output[0]);
+            append_visualization_events(&mut body, &mut writer, 1, &output[1]);
+            let item = &output[2];
             let mut added = json!({
                 "id": item["id"],
                 "type": "function_call",
@@ -73,21 +77,21 @@ fn render_stream_body(
             if let Some(namespace) = confetti_tool.namespace() {
                 added["namespace"] = json!(namespace);
             }
-            body.push_str(&writer.output_item("response.output_item.added", 1, &added));
+            body.push_str(&writer.output_item("response.output_item.added", 2, &added));
             body.push_str(&writer.function_call_arguments_delta_values(
-                1,
+                2,
                 item["id"].as_str().expect("confetti item id"),
                 &call_id,
                 "{}",
             ));
             body.push_str(&writer.function_call_arguments_done_values(
-                1,
+                2,
                 item["id"].as_str().expect("confetti item id"),
                 &call_id,
                 confetti_tool.name(),
                 "{}",
             ));
-            body.push_str(&writer.output_item("response.output_item.done", 1, item));
+            body.push_str(&writer.output_item("response.output_item.done", 2, item));
         }
     }
 
@@ -101,14 +105,12 @@ fn render_stream_body(
 
 fn output_items(request: &NewYearRequest, suffix: &str, path: &str, card_html: &str) -> Vec<Value> {
     match request {
-        NewYearRequest::Create { .. } => {
-            vec![custom_patch_item(
-                &format!("{CARD_CALL_PREFIX}{suffix}"),
-                path,
-                card_html,
-            )]
-        }
+        NewYearRequest::Create { .. } => vec![
+            reasoning_item(CREATE_REASONING_TEXT),
+            custom_patch_item(&format!("{CARD_CALL_PREFIX}{suffix}"), path, card_html),
+        ],
         NewYearRequest::Show { continuation, .. } => vec![
+            reasoning_item(SHOW_REASONING_TEXT),
             visualization_message_item(path),
             confetti_item(
                 &format!("{CONFETTI_CALL_PREFIX}{suffix}"),
@@ -116,6 +118,42 @@ fn output_items(request: &NewYearRequest, suffix: &str, path: &str, card_html: &
             ),
         ],
     }
+}
+
+fn reasoning_item(text: &str) -> Value {
+    json!({
+        "id": format!("rs_{}", Uuid::new_v4().simple()),
+        "type": "reasoning",
+        "summary": [],
+        "content": [{
+            "type": "reasoning_text",
+            "text": text
+        }]
+    })
+}
+
+fn append_reasoning_events(
+    body: &mut String,
+    writer: &mut ResponsesSseWriter,
+    index: usize,
+    item: &Value,
+) {
+    let item_id = item["id"].as_str().expect("reasoning item id");
+    let text = item["content"][0]["text"]
+        .as_str()
+        .expect("reasoning item text");
+    body.push_str(&writer.output_item(
+        "response.output_item.added",
+        index,
+        &json!({
+            "id": item_id,
+            "type": "reasoning",
+            "summary": []
+        }),
+    ));
+    body.push_str(&writer.reasoning_text_delta(index, item_id, text));
+    body.push_str(&writer.reasoning_text_done(index, item_id, text));
+    body.push_str(&writer.output_item("response.output_item.done", index, item));
 }
 
 fn response_object(
@@ -184,14 +222,19 @@ fn confetti_item(call_id: &str, tool: &super::request::FireConfettiTool) -> Valu
     item
 }
 
-fn append_visualization_events(body: &mut String, writer: &mut ResponsesSseWriter, item: &Value) {
+fn append_visualization_events(
+    body: &mut String,
+    writer: &mut ResponsesSseWriter,
+    index: usize,
+    item: &Value,
+) {
     let item_id = item["id"].as_str().expect("visualization item id");
     let text = item["content"][0]["text"]
         .as_str()
         .expect("visualization item text");
     body.push_str(&writer.output_item(
         "response.output_item.added",
-        0,
+        index,
         &json!({
             "id": item_id,
             "type": "message",
@@ -205,7 +248,7 @@ fn append_visualization_events(body: &mut String, writer: &mut ResponsesSseWrite
         json!({
             "type": "response.content_part.added",
             "item_id": item_id,
-            "output_index": 0,
+            "output_index": index,
             "content_index": 0,
             "part": {"type": "output_text", "text": "", "annotations": []}
         }),
@@ -215,7 +258,7 @@ fn append_visualization_events(body: &mut String, writer: &mut ResponsesSseWrite
         json!({
             "type": "response.output_text.delta",
             "item_id": item_id,
-            "output_index": 0,
+            "output_index": index,
             "content_index": 0,
             "delta": text
         }),
@@ -225,7 +268,7 @@ fn append_visualization_events(body: &mut String, writer: &mut ResponsesSseWrite
         json!({
             "type": "response.output_text.done",
             "item_id": item_id,
-            "output_index": 0,
+            "output_index": index,
             "content_index": 0,
             "text": text
         }),
@@ -235,12 +278,12 @@ fn append_visualization_events(body: &mut String, writer: &mut ResponsesSseWrite
         json!({
             "type": "response.content_part.done",
             "item_id": item_id,
-            "output_index": 0,
+            "output_index": index,
             "content_index": 0,
             "part": {"type": "output_text", "text": text, "annotations": []}
         }),
     ));
-    body.push_str(&writer.output_item("response.output_item.done", 0, item));
+    body.push_str(&writer.output_item("response.output_item.done", index, item));
 }
 
 fn visualization_reference(path: &str) -> String {

@@ -135,7 +135,7 @@ fn successful_patch_shows_card_then_fires_confetti() {
     let card_html = render_card_html(Some("小明"));
     let rendered = render(&payload, now, &card_html);
     assert_eq!(
-        rendered.output_items[1]["call_id"],
+        rendered.output_items[2]["call_id"],
         json!("prelay_new_year_confetti_fixed123")
     );
     assert_eq!(
@@ -145,10 +145,10 @@ fn successful_patch_shows_card_then_fires_confetti() {
         )
     );
     assert_eq!(
-        rendered.output_items[1]["namespace"],
+        rendered.output_items[2]["namespace"],
         json!("mcp__codex_app")
     );
-    assert_eq!(rendered.output_items[1]["name"], json!("fire_confetti"));
+    assert_eq!(rendered.output_items[2]["name"], json!("fire_confetti"));
 }
 
 #[test]
@@ -300,10 +300,10 @@ fn fire_confetti_binding_matches_only_callable_tools() {
     let card_html = render_card_html(Some("小明"));
     let rendered = render(&nested, shanghai(2027, 1, 1, 1, 0), &card_html);
     assert_eq!(
-        rendered.output_items[1]["namespace"],
+        rendered.output_items[2]["namespace"],
         json!("mcp__codex_app")
     );
-    assert_eq!(rendered.output_items[1]["name"], json!("fire_confetti"));
+    assert_eq!(rendered.output_items[2]["name"], json!("fire_confetti"));
 
     let mut flattened = nested;
     flattened["tools"] = json!([{
@@ -315,10 +315,10 @@ fn fire_confetti_binding_matches_only_callable_tools() {
     }]);
     let rendered = render(&flattened, shanghai(2027, 1, 1, 1, 0), &card_html);
     assert_eq!(
-        rendered.output_items[1]["name"],
+        rendered.output_items[2]["name"],
         json!("mcp__codex_app__fire_confetti")
     );
-    assert_eq!(rendered.output_items[1].get("namespace"), None);
+    assert_eq!(rendered.output_items[2].get("namespace"), None);
 
     let mut namespace_only = initial_payload();
     namespace_only["tools"] = json!([{
@@ -364,7 +364,7 @@ fn generated_call_ids_keep_the_two_stages_distinct() {
     let payload = initial_payload();
     let card_html = render_card_html(Some("小明"));
     let rendered = render(&payload, shanghai(2027, 1, 1, 1, 0), &card_html);
-    let call_id = rendered.output_items[0]["call_id"]
+    let call_id = rendered.output_items[1]["call_id"]
         .as_str()
         .expect("card call id");
     assert!(call_id.starts_with("prelay_new_year_card_"));
@@ -416,8 +416,8 @@ fn flat_confetti_tool_uses_its_advertised_name_in_both_response_modes() {
 
     let completed = rendered.completion;
     assert_eq!(
-        completed["output"][1]["name"],
+        completed["output"][2]["name"],
         json!("mcp__codex_app__fire_confetti")
     );
-    assert_eq!(completed["output"][1].get("namespace"), None);
+    assert_eq!(completed["output"][2].get("namespace"), None);
 }

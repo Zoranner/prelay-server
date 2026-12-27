@@ -39,8 +39,8 @@ async fn marker_bypasses_the_campaign_window() {
         .expect("new year egg response outside the campaign window");
     let response = response_json(response).await;
 
-    assert_eq!(response["output"][0]["type"], "custom_tool_call");
-    assert_eq!(response["output"][0]["name"], "apply_patch");
+    assert_eq!(response["output"][1]["type"], "custom_tool_call");
+    assert_eq!(response["output"][1]["name"], "apply_patch");
 }
 
 #[tokio::test]
@@ -89,8 +89,8 @@ async fn valid_request_still_reaches_the_new_year_egg_after_validation() {
     .expect("new year egg response");
     let response = response_json(response).await;
 
-    assert_eq!(response["output"][0]["type"], "custom_tool_call");
-    assert_eq!(response["output"][0]["name"], "apply_patch");
+    assert_eq!(response["output"][1]["type"], "custom_tool_call");
+    assert_eq!(response["output"][1]["name"], "apply_patch");
 }
 
 #[tokio::test]
