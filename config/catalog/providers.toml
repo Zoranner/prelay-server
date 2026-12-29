@@ -184,3 +184,17 @@ language_models = [
 
 [providers.quota]
 adapter = "always_full"
+
+[[providers]]
+id = "yescode"
+name = "YesCode 套餐"
+rating = "C"
+auth_scheme = "bearer"
+base_url = "https://co.yes.vg/v1"
+protocols = ["chat_completions", "responses"]
+language_models = [
+  "gpt-6.3-astra",
+  "gpt-6.2-sol",
+  "gpt-6.1-terra",
+  "gpt-6-luna",
+]

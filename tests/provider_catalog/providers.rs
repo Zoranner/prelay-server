@@ -30,6 +30,7 @@ fn deployment_catalog_orders_providers_by_id() {
             "minimax",
             "opencode_go",
             "unanthropic",
+            "yescode",
         ]
     );
 }
@@ -133,10 +134,37 @@ fn deployment_catalog_assigns_provider_ratings() {
         ("commandcode", ProviderRating::A),
         ("opencode_go", ProviderRating::Aaa),
         ("gotoken", ProviderRating::C),
+        ("yescode", ProviderRating::C),
     ] {
         let provider = catalog.provider(provider_id).expect("provider");
         assert_eq!(provider.rating, Some(rating), "{provider_id} rating");
     }
+}
+
+#[test]
+fn deployment_catalog_configures_yescode() {
+    let catalog =
+        ProviderCatalog::load(Path::new("config/catalog")).expect("load deployment catalog");
+    let provider = catalog.provider("yescode").expect("YesCode provider");
+
+    assert_eq!(provider.name, "YesCode");
+    assert_eq!(provider.base_url, "https://co.yes.vg/v1");
+    assert_eq!(
+        provider.protocols,
+        vec![
+            ProviderProtocol::ChatCompletions,
+            ProviderProtocol::Responses,
+        ]
+    );
+    assert_eq!(
+        provider.language_models,
+        vec![
+            "gpt-6.3-astra".to_string(),
+            "gpt-6.2-sol".to_string(),
+            "gpt-6.1-terra".to_string(),
+            "gpt-6-luna".to_string(),
+        ]
+    );
 }
 
 #[test]
