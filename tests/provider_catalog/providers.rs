@@ -147,7 +147,7 @@ fn deployment_catalog_configures_yescode() {
         ProviderCatalog::load(Path::new("config/catalog")).expect("load deployment catalog");
     let provider = catalog.provider("yescode").expect("YesCode provider");
 
-    assert_eq!(provider.name, "YesCode");
+    assert_eq!(provider.name, "YesCode 套餐");
     assert_eq!(provider.base_url, "https://co.yes.vg/v1");
     assert_eq!(
         provider.protocols,
