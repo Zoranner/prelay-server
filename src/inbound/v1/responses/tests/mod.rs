@@ -31,6 +31,7 @@ mod candidates;
 mod fixtures;
 mod native_budget;
 mod new_year_egg;
+mod new_year_history;
 mod routing;
 mod sessions;
 mod streaming;

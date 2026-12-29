@@ -2,14 +2,12 @@ use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use super::request::{CARD_CALL_PREFIX, CONFETTI_CALL_PREFIX};
+use super::new_year_records::{
+    card_call_id, confetti_call_id, visualization_reference, CREATE_REASONING_TEXT,
+    SHOW_REASONING_TEXT,
+};
 use super::{NewYearRequest, RenderedNewYear};
 
-const VISUALIZE_CHAR: char = '\u{e200}';
-const VISUALIZE_VALUE_CHAR: char = '\u{e202}';
-const VISUALIZE_END_CHAR: char = '\u{e201}';
-const CREATE_REASONING_TEXT: &str = "先写一张新年贺卡文件。";
-const SHOW_REASONING_TEXT: &str = "贺卡文件已经写好，展示贺卡并撒下彩纸。";
 use crate::codec::bridge::responses::encode::encode_response_envelope;
 use crate::codec::bridge::stream::ResponsesSseWriter;
 
@@ -61,7 +59,7 @@ fn render_stream_body(
             body.push_str(&writer.output_item("response.output_item.done", 1, item));
         }
         NewYearRequest::Show { continuation, .. } => {
-            let call_id = format!("{CONFETTI_CALL_PREFIX}{suffix}");
+            let call_id = confetti_call_id(suffix);
             let confetti_tool = &continuation.confetti_tool;
             append_reasoning_events(&mut body, &mut writer, 0, &output[0]);
             append_visualization_events(&mut body, &mut writer, 1, &output[1]);
@@ -107,15 +105,12 @@ fn output_items(request: &NewYearRequest, suffix: &str, path: &str, card_html: &
     match request {
         NewYearRequest::Create { .. } => vec![
             reasoning_item(CREATE_REASONING_TEXT),
-            custom_patch_item(&format!("{CARD_CALL_PREFIX}{suffix}"), path, card_html),
+            custom_patch_item(&card_call_id(suffix), path, card_html),
         ],
         NewYearRequest::Show { continuation, .. } => vec![
             reasoning_item(SHOW_REASONING_TEXT),
             visualization_message_item(path),
-            confetti_item(
-                &format!("{CONFETTI_CALL_PREFIX}{suffix}"),
-                &continuation.confetti_tool,
-            ),
+            confetti_item(&confetti_call_id(suffix), &continuation.confetti_tool),
         ],
     }
 }
@@ -284,12 +279,6 @@ fn append_visualization_events(
         }),
     ));
     body.push_str(&writer.output_item("response.output_item.done", index, item));
-}
-
-fn visualization_reference(path: &str) -> String {
-    let path = path.replace('\\', "/");
-    let arguments = json!({"path": path}).to_string();
-    format!("{VISUALIZE_CHAR}visualize{VISUALIZE_VALUE_CHAR}{arguments}{VISUALIZE_END_CHAR}")
 }
 
 fn patch_for(path: &str, content: &str) -> String {

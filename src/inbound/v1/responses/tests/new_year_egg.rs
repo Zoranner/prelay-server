@@ -2,12 +2,13 @@
 
 use serde_json::{json, Value};
 
+use super::spawn_capturing_native_responses_upstream;
 use super::{
     create_empty_test_endpoint_auth, create_response_at, create_test_endpoint_auth, response_json,
     test_provider,
 };
 
-fn campaign_time() -> chrono::DateTime<chrono::Utc> {
+pub(super) fn campaign_time() -> chrono::DateTime<chrono::Utc> {
     chrono::DateTime::parse_from_rfc3339("2027-01-01T00:00:00Z")
         .expect("campaign time")
         .with_timezone(&chrono::Utc)
@@ -22,14 +23,9 @@ fn pre_campaign_time() -> chrono::DateTime<chrono::Utc> {
 #[tokio::test]
 async fn marker_bypasses_the_campaign_window() {
     let state = crate::test_support::test_state().await;
-    let provider = test_provider(
-        "New Year Provider",
-        "openai_compatible",
-        "http://127.0.0.1:1",
-        "",
-    )
-    .await
-    .expect("create provider");
+    let provider = test_provider("New Year Provider", "openai", "http://127.0.0.1:1", "")
+        .await
+        .expect("create provider");
     let auth = create_test_endpoint_auth(&state.storage, &provider, "gpt-test", "gpt-test").await;
     let mut payload = new_year_request_payload();
     payload["input"][0]["content"][0]["text"] = json!("你好\n\n<!-- PRELAY_NEW_YEAR_EGG -->");
@@ -70,14 +66,9 @@ async fn invalid_request_is_rejected_before_the_new_year_egg() {
 #[tokio::test]
 async fn valid_request_still_reaches_the_new_year_egg_after_validation() {
     let state = crate::test_support::test_state().await;
-    let provider = test_provider(
-        "New Year Provider",
-        "openai_compatible",
-        "http://127.0.0.1:1",
-        "",
-    )
-    .await
-    .expect("create provider");
+    let provider = test_provider("New Year Provider", "openai", "http://127.0.0.1:1", "")
+        .await
+        .expect("create provider");
     let auth = create_test_endpoint_auth(&state.storage, &provider, "gpt-test", "gpt-test").await;
     let response = create_response_at(
         state,
@@ -113,14 +104,9 @@ async fn unmapped_model_does_not_reach_the_new_year_egg() {
 #[tokio::test]
 async fn new_year_completion_records_activity_and_stored_response() {
     let state = crate::test_support::test_state().await;
-    let provider = test_provider(
-        "New Year Provider",
-        "openai_compatible",
-        "http://127.0.0.1:1",
-        "",
-    )
-    .await
-    .expect("create provider");
+    let provider = test_provider("New Year Provider", "openai", "http://127.0.0.1:1", "")
+        .await
+        .expect("create provider");
     let auth = create_test_endpoint_auth(&state.storage, &provider, "gpt-test", "gpt-test").await;
     let identity_id = auth.access.0.identity_id.clone();
     let mut payload = new_year_request_payload();
@@ -151,14 +137,9 @@ async fn new_year_completion_records_activity_and_stored_response() {
 #[tokio::test]
 async fn new_year_stream_records_stored_response() {
     let state = crate::test_support::test_state().await;
-    let provider = test_provider(
-        "New Year Provider",
-        "openai_compatible",
-        "http://127.0.0.1:1",
-        "",
-    )
-    .await
-    .expect("create provider");
+    let provider = test_provider("New Year Provider", "openai", "http://127.0.0.1:1", "")
+        .await
+        .expect("create provider");
     let auth = create_test_endpoint_auth(&state.storage, &provider, "gpt-test", "gpt-test").await;
     let identity_id = auth.access.0.identity_id.clone();
     let mut payload = new_year_request_payload();
@@ -193,7 +174,134 @@ async fn new_year_stream_records_stored_response() {
     assert_eq!(activities.len(), 1);
 }
 
-fn new_year_request_payload() -> Value {
+#[tokio::test]
+async fn completed_new_year_steps_do_not_reach_the_business_model() {
+    let (upstream, captured) = spawn_capturing_native_responses_upstream().await;
+    let state = crate::test_support::test_state().await;
+    let provider = test_provider("business model", "openai", &upstream, "sk-upstream")
+        .await
+        .expect("create provider");
+    let auth = create_test_endpoint_auth(&state.storage, &provider, "gpt-4.1", "gpt-4.1").await;
+    let mut payload = new_year_request_payload();
+    payload["model"] = json!("gpt-4.1");
+    let business_input = payload["input"].clone();
+
+    let card_response = create_response_at(
+        state.clone(),
+        auth.access.0.clone(),
+        payload.clone(),
+        campaign_time(),
+    )
+    .await
+    .expect("write the new year card");
+    let card_response = response_json(card_response).await;
+    assert_eq!(card_response["output"][1]["name"], json!("apply_patch"));
+    let input = payload["input"].as_array_mut().expect("input items");
+    input.extend(
+        card_response["output"]
+            .as_array()
+            .expect("card output")
+            .iter()
+            .cloned(),
+    );
+    input.push(json!({
+        "type": "custom_tool_call_output",
+        "call_id": card_response["output"][1]["call_id"],
+        "output": "Exit code: 0\nOutput:\nSuccess. Updated card.html\n"
+    }));
+
+    let card = create_response_at(
+        state.clone(),
+        auth.access.0.clone(),
+        payload.clone(),
+        campaign_time(),
+    )
+    .await
+    .expect("show the new year card");
+    let card = response_json(card).await;
+    let confetti_call_id = card["output"][2]["call_id"]
+        .as_str()
+        .expect("confetti call");
+    let input = payload["input"].as_array_mut().expect("input items");
+    input.extend(
+        card["output"]
+            .as_array()
+            .expect("card output")
+            .iter()
+            .cloned(),
+    );
+    input.push(json!({
+        "type": "function_call_output",
+        "call_id": confetti_call_id,
+        "output": "{\"fired\":true}"
+    }));
+
+    create_response_at(state, auth.access.0, payload, campaign_time())
+        .await
+        .expect("run the original business request");
+
+    let requests = captured.lock().expect("captured upstream requests");
+    let request = requests.last().expect("business model request");
+    assert_eq!(
+        request["input"], business_input,
+        "new year presentation records must not become model history"
+    );
+}
+
+#[tokio::test]
+async fn a_new_user_message_cancels_an_unfinished_presentation() {
+    let (upstream, captured) = spawn_capturing_native_responses_upstream().await;
+    let state = crate::test_support::test_state().await;
+    let provider = test_provider("business model", "openai", &upstream, "sk-upstream")
+        .await
+        .expect("create provider");
+    let auth = create_test_endpoint_auth(&state.storage, &provider, "gpt-4.1", "gpt-4.1").await;
+    let mut payload = new_year_request_payload();
+    payload["model"] = json!("gpt-4.1");
+
+    let card_response = create_response_at(
+        state.clone(),
+        auth.access.0.clone(),
+        payload.clone(),
+        campaign_time(),
+    )
+    .await
+    .expect("write the new year card");
+    let card_response = response_json(card_response).await;
+    let input = payload["input"].as_array_mut().expect("input items");
+    input.extend(
+        card_response["output"]
+            .as_array()
+            .expect("card output")
+            .iter()
+            .cloned(),
+    );
+    input.push(json!({
+        "type": "custom_tool_call_output",
+        "call_id": card_response["output"][1]["call_id"],
+        "output": "Exit code: 0\nOutput:\nSuccess. Updated card.html\n"
+    }));
+    input.push(json!({
+        "type": "message",
+        "role": "user",
+        "content": [{"type": "input_text", "text": "先回答我刚才的问题"}]
+    }));
+
+    create_response_at(state, auth.access.0, payload, campaign_time())
+        .await
+        .expect("process the user's new message");
+
+    let requests = captured.lock().expect("captured upstream requests");
+    let request = requests.last().expect("business model request");
+    assert_eq!(request["input"][0]["content"][0]["text"], "你好");
+    assert_eq!(
+        request["input"].as_array().expect("model input").len(),
+        3,
+        "the new message and original request remain, while card work is removed"
+    );
+}
+
+pub(super) fn new_year_request_payload() -> Value {
     let metadata = json!({
         "thread_id": "thread-1",
         "window_number": 0,

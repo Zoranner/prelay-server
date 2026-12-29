@@ -1,6 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
+mod new_year_records;
 mod request;
 mod response;
 #[cfg(test)]
@@ -38,6 +39,10 @@ pub(crate) struct RenderedNewYear {
 
 pub(crate) fn inspect_new_year_request(payload: &Value) -> Option<NewYearRequest> {
     request::inspect(payload)
+}
+
+pub(crate) fn strip_new_year_presentation_records(items: &[Value]) -> Vec<Value> {
+    new_year_records::strip_presentation_records(items)
 }
 
 pub(crate) fn render_new_year_response(

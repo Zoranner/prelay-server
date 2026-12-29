@@ -1,9 +1,8 @@
 use serde_json::Value;
 
+use super::new_year_records::{card_call_suffix, is_confetti_call_id};
 use super::{CardContinuation, NewYearRequest};
 
-pub(super) const CARD_CALL_PREFIX: &str = "prelay_new_year_card_";
-pub(super) const CONFETTI_CALL_PREFIX: &str = "prelay_new_year_confetti_";
 const TEST_MARKER: &str = "<!-- PRELAY_NEW_YEAR_EGG -->";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,25 +24,32 @@ impl FireConfettiTool {
 struct CardCallResult<'a> {
     call_id: &'a str,
     succeeded: bool,
+    index: usize,
 }
 
 pub(super) fn inspect(payload: &Value) -> Option<NewYearRequest> {
     let tools = payload.get("tools")?;
     let confetti_tool = fire_confetti_tool(tools)?;
     let input = payload.get("input")?;
-    if input_has_call_prefix(input, CONFETTI_CALL_PREFIX) {
+    if input_has_confetti_call(input) {
         return None;
     }
     let metadata = turn_metadata(payload);
     let thread_id = thread_id(metadata.as_ref()?)?;
     let visualization_root = visualization_root(input, thread_id)?;
 
-    if input_has_call_prefix(input, CARD_CALL_PREFIX) {
+    if input_has_card_call(input) {
         let result = latest_card_result(input)?;
         if !result.succeeded {
             return None;
         }
-        let suffix = safe_call_suffix(result.call_id, CARD_CALL_PREFIX)?.to_string();
+        if input
+            .as_array()
+            .is_some_and(|items| items.iter().skip(result.index + 1).any(is_user_message))
+        {
+            return None;
+        }
+        let suffix = card_call_suffix(result.call_id)?.to_string();
         return Some(NewYearRequest::Show {
             visualization_root,
             suffix,
@@ -150,14 +156,25 @@ fn is_explicit_new_codex_turn(metadata: &Value) -> bool {
         && metadata.get("window_number").and_then(Value::as_u64) == Some(0)
 }
 
-fn input_has_call_prefix(input: &Value, prefix: &str) -> bool {
+fn input_has_card_call(input: &Value) -> bool {
     let Value::Array(items) = input else {
         return false;
     };
     items.iter().any(|item| {
         item.get("call_id")
             .and_then(Value::as_str)
-            .is_some_and(|call_id| call_id.starts_with(prefix))
+            .is_some_and(|call_id| card_call_suffix(call_id).is_some())
+    })
+}
+
+fn input_has_confetti_call(input: &Value) -> bool {
+    let Value::Array(items) = input else {
+        return false;
+    };
+    items.iter().any(|item| {
+        item.get("call_id")
+            .and_then(Value::as_str)
+            .is_some_and(is_confetti_call_id)
     })
 }
 
@@ -165,26 +182,23 @@ fn latest_card_result(input: &Value) -> Option<CardCallResult<'_>> {
     let Value::Array(items) = input else {
         return None;
     };
-    items.iter().rev().find_map(|item| {
+    items.iter().enumerate().rev().find_map(|(index, item)| {
         if item.get("type").and_then(Value::as_str) != Some("custom_tool_call_output") {
             return None;
         }
         let call_id = item.get("call_id").and_then(Value::as_str)?;
-        if !call_id.starts_with(CARD_CALL_PREFIX) {
-            return None;
-        }
+        card_call_suffix(call_id)?;
         let output = item.get("output").and_then(Value::as_str).unwrap_or("");
         Some(CardCallResult {
             call_id,
             succeeded: apply_patch_succeeded(output),
+            index,
         })
     })
 }
 
-fn safe_call_suffix<'a>(call_id: &'a str, prefix: &str) -> Option<&'a str> {
-    call_id
-        .strip_prefix(prefix)
-        .filter(|suffix| !suffix.is_empty() && is_safe_identifier(suffix))
+fn is_user_message(item: &Value) -> bool {
+    item.get("role").and_then(Value::as_str) == Some("user")
 }
 
 fn visualization_root(input: &Value, thread_id: &str) -> Option<String> {
@@ -244,6 +258,13 @@ fn visualization_root_in_text(text: &str, thread_id: &str) -> Option<String> {
     None
 }
 
+fn is_safe_identifier(value: &str) -> bool {
+    value.len() <= 128
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
 fn is_safe_visualization_root(root: &str, thread_id: &str) -> bool {
     if root.is_empty()
         || root.len() > 4096
@@ -290,11 +311,4 @@ fn is_named_function(tool: &Value, expected_name: &str) -> bool {
 
 fn is_fire_confetti_name(name: &str) -> bool {
     name == "fire_confetti" || name.ends_with("__fire_confetti") || name.ends_with(":fire_confetti")
-}
-
-fn is_safe_identifier(value: &str) -> bool {
-    value.len() <= 128
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }

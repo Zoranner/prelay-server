@@ -21,7 +21,6 @@ use crate::{
             ResponseAccess,
         },
     },
-    store::storage::ResponseState,
     AppState,
 };
 
@@ -38,7 +37,7 @@ pub(crate) mod stream_rewrite;
 pub(crate) struct ResponseCandidateRequest {
     pub(crate) payload: Arc<Value>,
     pub(crate) request: Arc<InternalRequest>,
-    pub(crate) parent_state: Option<Arc<ResponseState>>,
+    pub(crate) input_items: Arc<Vec<Value>>,
     pub(crate) response_id: String,
     pub(crate) model_requested: String,
     pub(crate) is_streaming: bool,
@@ -96,45 +95,49 @@ pub(crate) async fn execute(
         Some(session_key.as_str()),
     )
     .await?;
-    if let Some(prepared) = new_year::prepare(payload.as_ref(), now) {
-        let user_name = if prepared.needs_user_name() {
-            state
-                .storage
-                .identity_display_name(&access.identity_id)
-                .await
-                .ok()
-                .flatten()
-        } else {
-            None
-        };
-        let current_items = current_input_items(payload.as_ref())?;
-        let input_items = match parent_state.as_deref() {
-            Some(parent) => continuation_items(parent, &current_items),
-            None => current_items,
-        };
-        let session = access.session_context(&conversation_id);
-        return execute_new_year_responses(
-            ResponsesExecution {
-                state: &state,
-                identity_id: &access.identity_id,
-                endpoint_name: &access.endpoint_name,
-                payload: payload.as_ref(),
-                model: &model_requested,
-                provider: &candidates[0].provider,
-                response_id: &response_id,
-                previous_response_id: previous_response_id.as_deref(),
-                conversation_id: &conversation_id,
-                input_items: &input_items,
-                is_streaming,
-                store: request.store,
-                session,
-                started_at,
-                started_at_wall,
-            },
-            prepared,
-            user_name.as_deref(),
-        )
-        .await;
+    if candidates.iter().all(|candidate| {
+        candidate.upstream_protocol == crate::codec::providers::spec::UpstreamProtocol::Responses
+    }) {
+        if let Some(prepared) = new_year::prepare(payload.as_ref(), now) {
+            let user_name = if prepared.needs_user_name() {
+                state
+                    .storage
+                    .identity_display_name(&access.identity_id)
+                    .await
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
+            let current_items = current_input_items(payload.as_ref())?;
+            let input_items = match parent_state.as_deref() {
+                Some(parent) => continuation_items(parent, &current_items),
+                None => current_items,
+            };
+            let session = access.session_context(&conversation_id);
+            return execute_new_year_responses(
+                ResponsesExecution {
+                    state: &state,
+                    identity_id: &access.identity_id,
+                    endpoint_name: &access.endpoint_name,
+                    payload: payload.as_ref(),
+                    model: &model_requested,
+                    provider: &candidates[0].provider,
+                    response_id: &response_id,
+                    previous_response_id: previous_response_id.as_deref(),
+                    conversation_id: &conversation_id,
+                    input_items: &input_items,
+                    is_streaming,
+                    store: request.store,
+                    session,
+                    started_at,
+                    started_at_wall,
+                },
+                prepared,
+                user_name.as_deref(),
+            )
+            .await;
+        }
     }
     if policy::applies_to(&model_requested) {
         let current_items = current_input_items(payload.as_ref())?;
@@ -167,7 +170,24 @@ pub(crate) async fn execute(
         })
         .await;
     }
-    let estimated_tokens = crate::service::quota::estimate_tokens(payload.as_ref());
+    let current_items = current_input_items(payload.as_ref())?;
+    let business_current_items =
+        crate::codec::clients::codex::strip_new_year_presentation_records(&current_items);
+    let estimated_payload = if business_current_items.len() == current_items.len() {
+        payload.as_ref().clone()
+    } else {
+        let mut estimated = payload.as_ref().clone();
+        estimated["input"] = Value::Array(business_current_items);
+        estimated
+    };
+    let estimated_tokens = crate::service::quota::estimate_tokens(&estimated_payload);
+    let raw_input_items = match parent_state.as_deref() {
+        Some(parent) => continuation_items(parent, &current_items),
+        None => current_items,
+    };
+    let business_input = Arc::new(
+        crate::codec::clients::codex::strip_new_year_presentation_records(&raw_input_items),
+    );
     let quota = state.quota.clone();
     let storage = state.storage.clone();
     let identity_id = access.identity_id.clone();
@@ -202,7 +222,7 @@ pub(crate) async fn execute(
                 ResponseCandidateRequest {
                     payload: Arc::clone(&payload),
                     request: Arc::clone(&request),
-                    parent_state: parent_state.clone(),
+                    input_items: Arc::clone(&business_input),
                     response_id: response_id.clone(),
                     model_requested: model_requested.clone(),
                     is_streaming,
