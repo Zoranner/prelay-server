@@ -18,6 +18,7 @@ use crate::{
 use super::{
     chat::{create_chat_response, ChatBridgeInput},
     native::{create_native_response, NativeResponseRequest},
+    state::{continuation_items, current_input_items},
     ResponseCandidateRequest,
 };
 
@@ -46,7 +47,7 @@ pub(crate) async fn create_response_with_candidate(
     let ResponseCandidateRequest {
         payload,
         request,
-        input_items,
+        parent_state,
         response_id,
         model_requested,
         is_streaming,
@@ -65,6 +66,11 @@ pub(crate) async fn create_response_with_candidate(
         .unwrap_or_else(|| conversation_id.clone());
     let session_key = access.session_key(&conversation_id);
     let session = access.session_context(&conversation_id);
+    let current_items = current_input_items(payload.as_ref())?;
+    let input_items = match parent_state.as_deref() {
+        Some(parent) => continuation_items(parent, &current_items),
+        None => current_items,
+    };
     let context = ResponseBridgeContext {
         identity_id: access.identity_id.clone(),
         endpoint_id: access.endpoint_id.clone(),
@@ -97,9 +103,7 @@ pub(crate) async fn create_response_with_candidate(
         .await;
     }
 
-    let mut bridge_payload = payload.as_ref().clone();
-    bridge_payload["input"] = serde_json::Value::Array(input_items.to_vec());
-    validate_responses_bridge_payload(&bridge_payload)?;
+    validate_responses_bridge_payload(payload.as_ref())?;
     let request_events = conversation_events_from_responses_request(payload.as_ref(), &input_items);
     let mut request = request_for_upstream(request.as_ref(), &model_upstream);
     request.messages = decode_items_for_chat_bridge(&input_items)?;

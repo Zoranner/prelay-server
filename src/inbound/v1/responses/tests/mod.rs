@@ -14,10 +14,7 @@ use std::{convert::Infallible, time::Duration};
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 
-use super::{
-    handler::{create_response, create_response_at},
-    router,
-};
+use super::{handler::create_response, router};
 pub(crate) use crate::inbound::v1::error::V1Json;
 use crate::inbound::v1::test_support::{
     create_empty_test_endpoint_auth, create_shared_test_endpoint_auth,
@@ -30,8 +27,6 @@ mod auth;
 mod candidates;
 mod fixtures;
 mod native_budget;
-mod new_year_egg;
-mod new_year_history;
 mod routing;
 mod sessions;
 mod streaming;

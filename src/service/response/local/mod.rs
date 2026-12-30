@@ -7,11 +7,11 @@ use axum::{
     Json,
 };
 use chrono::{DateTime, Utc};
-use futures::{stream, Stream};
+use futures::Stream;
 use serde_json::Value;
 
 use crate::{
-    codec::bridge::stream::{with_sse_keepalive, SharedStreamStats, StreamStatsSnapshot},
+    codec::bridge::stream::{with_sse_keepalive, SharedStreamStats},
     domain::{
         activity::{rollout::SessionContext, ContentDraft},
         registry::ProviderConfig,
@@ -26,15 +26,11 @@ use crate::{
     AppState,
 };
 
-mod new_year;
-#[cfg(test)]
-mod new_year_tests;
 mod policy;
 mod policy_protocol;
 #[cfg(test)]
 mod policy_tests;
 
-pub(crate) use new_year::execute_responses as execute_new_year_responses;
 pub(crate) use policy::{execute_chat, execute_responses, ChatExecution};
 
 pub(crate) struct ResponsesExecution<'a> {
@@ -180,29 +176,6 @@ fn activity_insert(
         tool_call_count: Some(0),
         upstream_request_id: None,
     }
-}
-
-fn completed_stream_stats(output_text: String, output_items: Vec<Value>) -> SharedStreamStats {
-    let stats = std::sync::Arc::new(std::sync::Mutex::new(StreamStatsSnapshot::default()));
-    {
-        let mut snapshot = stats
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        snapshot.input_tokens = Some(0);
-        snapshot.output_tokens = Some(0);
-        snapshot.total_tokens = Some(0);
-        snapshot.cache_read_tokens = Some(0);
-        snapshot.cache_write_tokens = Some(0);
-        snapshot.response_output_items = output_items;
-        snapshot.output_text = output_text;
-        snapshot.completed = true;
-        snapshot.final_usage_seen = true;
-    }
-    stats
-}
-
-fn one_chunk_stream(body: String) -> impl Stream<Item = Result<Bytes, io::Error>> + Send + 'static {
-    stream::once(async move { Ok(Bytes::from(body)) })
 }
 
 fn json_response(response: Value) -> Response {

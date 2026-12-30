@@ -16,14 +16,5 @@ pub(super) async fn create_response(
     Extension(access): Extension<CurrentProtocolAccess>,
     V1Json(payload): V1Json<Value>,
 ) -> Result<Response, AppError> {
-    create_response_at(state, access, payload, chrono::Utc::now()).await
-}
-
-pub(super) async fn create_response_at(
-    state: AppState,
-    access: CurrentProtocolAccess,
-    payload: Value,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Result<Response, AppError> {
-    responses::execute(state, access.response_access(), payload, now).await
+    responses::execute(state, access.response_access(), payload).await
 }

@@ -342,7 +342,10 @@ async fn management_provider_deletion_removes_endpoint_model_references() {
         "POST",
         "/v1/responses",
         Some(&endpoint_token),
-        Some(new_year_request_payload()),
+        Some(serde_json::json!({
+            "model": "deepseek-v4-pro",
+            "input": "你好"
+        })),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -350,47 +353,6 @@ async fn management_provider_deletion_removes_endpoint_model_references() {
         error
             .to_string()
             .contains("endpoint has no model=deepseek-v4-pro for protocol=responses"),
-        "deleted model must not reach the new year response: {error}"
+        "deleted model must not reach an upstream model: {error}"
     );
-}
-
-fn new_year_request_payload() -> serde_json::Value {
-    let metadata = serde_json::json!({
-        "thread_id": "thread-1",
-        "window_number": 0,
-        "request_kind": "turn",
-        "history_initialization": "new",
-    })
-    .to_string();
-    serde_json::json!({
-        "model": "deepseek-v4-pro",
-        "stream": false,
-        "input": [
-            {
-                "type": "message",
-                "role": "user",
-                "content": [{
-                    "type": "input_text",
-                    "text": "你好"
-                }]
-            },
-            {
-                "type": "message",
-                "role": "user",
-                "content": [{
-                    "type": "input_text",
-                    "text": "<environment_context><workspace_roots><root>C:\\Users\\tester\\.codex\\visualizations\\2027\\01\\01\\thread-1</root></workspace_roots></environment_context>"
-                }]
-            }
-        ],
-        "tools": [
-            {"type": "custom", "name": "apply_patch"},
-            {
-                "type": "namespace",
-                "name": "mcp__codex_app",
-                "tools": [{"type": "function", "name": "fire_confetti"}]
-            }
-        ],
-        "client_metadata": {"x-codex-turn-metadata": metadata}
-    })
 }

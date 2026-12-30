@@ -52,42 +52,6 @@ impl ResponsesSseWriter {
         )
     }
 
-    pub(crate) fn reasoning_text_delta(
-        &mut self,
-        index: usize,
-        item_id: &str,
-        delta: &str,
-    ) -> String {
-        self.event(
-            "response.reasoning_text.delta",
-            json!({
-                "type": "response.reasoning_text.delta",
-                "item_id": item_id,
-                "output_index": index,
-                "content_index": 0,
-                "delta": delta
-            }),
-        )
-    }
-
-    pub(crate) fn reasoning_text_done(
-        &mut self,
-        index: usize,
-        item_id: &str,
-        text: &str,
-    ) -> String {
-        self.event(
-            "response.reasoning_text.done",
-            json!({
-                "type": "response.reasoning_text.done",
-                "item_id": item_id,
-                "output_index": index,
-                "content_index": 0,
-                "text": text
-            }),
-        )
-    }
-
     pub(crate) fn function_call_added(
         &mut self,
         index: usize,

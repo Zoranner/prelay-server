@@ -44,9 +44,6 @@ fn local_response_sources_do_not_own_runtime_lifecycle() {
         "crate::service::quota",
         "crate::store::storage",
         "ResponsesSseWriter",
-        "PRELAY_NEW_YEAR_EGG",
-        "fire_confetti",
-        "prelay_new_year_card_",
         "x-codex-turn-metadata",
     ];
     let mut violations = Vec::new();
